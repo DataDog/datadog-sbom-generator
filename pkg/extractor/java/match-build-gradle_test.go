@@ -455,3 +455,105 @@ func TestBuildGradleMatcher_Match_MultiModule(t *testing.T) {
 		},
 	})
 }
+
+func TestBuildGradleMatcher_Match_SimilarCoordinates(t *testing.T) {
+	t.Parallel()
+
+	sourceFile, err := extractor.OpenLocalDepFile("../fixtures/build-gradle/similar-coordinates/build.gradle.kts")
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	packages := []extractor.PackageDetails{
+		{
+			Name:           "com.h2database:h2",
+			Version:        "1.4.200",
+			PackageManager: models.Gradle,
+		},
+		{
+			Name:           "com.h2database:h2-mvstore",
+			Version:        "1.4.200",
+			PackageManager: models.Gradle,
+		},
+	}
+
+	err = buildGradleMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "com.h2database:h2",
+			Version:        "1.4.200",
+			PackageManager: models.Gradle,
+			IsDirect:       true,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 10, End: 10},
+				Column:   models.Position{Start: 3, End: 46},
+				Filename: sourceFile.Path(),
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: packages[0].NameLocation,
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 10, End: 10},
+				Column:   models.Position{Start: 37, End: 44},
+				Filename: sourceFile.Path(),
+			},
+		},
+		{
+			Name:           "com.h2database:h2-mvstore",
+			Version:        "1.4.200",
+			PackageManager: models.Gradle,
+			IsDirect:       true,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 3, End: 54},
+				Filename: sourceFile.Path(),
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 34, End: 44},
+				Filename: sourceFile.Path(),
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 45, End: 52},
+				Filename: sourceFile.Path(),
+			},
+		},
+	})
+}
+
+func TestBuildGradleMatcher_Match_VersionPrefix(t *testing.T) {
+	t.Parallel()
+
+	sourceFile, err := extractor.OpenLocalDepFile("../fixtures/build-gradle/similar-coordinates/build.gradle.kts")
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	packages := []extractor.PackageDetails{
+		{
+			Name:           "com.h2database:h2",
+			Version:        "1.4.20",
+			PackageManager: models.Gradle,
+		},
+	}
+
+	err = buildGradleMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	// The artifact is declared, but at 1.4.200: it's direct, with no build file location.
+	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "com.h2database:h2",
+			Version:        "1.4.20",
+			PackageManager: models.Gradle,
+			IsDirect:       true,
+		},
+	})
+}
