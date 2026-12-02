@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -74,8 +75,43 @@ func extractComponentPositions(lines []string) map[string][]models.FilePosition 
 	return positions
 }
 
+// hasGradleLockfile reports whether a project of the build rooted at buildRoot has a gradle.lockfile.
+func hasGradleLockfile(buildRoot string) bool {
+	found := false
+	_ = filepath.WalkDir(buildRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if d.IsDir() {
+			if path != buildRoot && (strings.HasPrefix(d.Name(), ".") || d.Name() == "build") {
+				return filepath.SkipDir
+			}
+
+			return nil
+		}
+
+		if d.Name() == models.GradleFilePath.String() {
+			found = true
+			return filepath.SkipAll
+		}
+
+		return nil
+	})
+
+	return found
+}
+
 func (e GradleVerificationMetadataExtractor) Extract(f extractor.DepFile, context extractor.ScanContext) ([]extractor.PackageDetails, error) {
 	var parsedLockfile *GradleVerificationMetadataFile
+
+	// The lockfiles list what each project resolves. This file would duplicate them,
+	// and it also keeps versions and parent POMs that no project uses.
+	if gradleDir := filepath.Dir(f.Path()); filepath.Base(gradleDir) == "gradle" && hasGradleLockfile(filepath.Dir(gradleDir)) {
+		context.Reporter.Verbosef("Skipping %s: the build has a %s\n", f.Path(), models.GradleFilePath)
+
+		return []extractor.PackageDetails{}, nil
+	}
 
 	content, err := io.ReadAll(f)
 	if err != nil {
