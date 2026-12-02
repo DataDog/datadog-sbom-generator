@@ -144,6 +144,38 @@ func TestParseGradleVerificationMetadata_OnePackage(t *testing.T) {
 	})
 }
 
+func TestParseGradleVerificationMetadata_SkippedWhenBuildHasLockfile(t *testing.T) {
+	t.Parallel()
+
+	// Only the :app subproject has a gradle.lockfile.
+	packages, err := java.ParseGradleVerificationMetadata("../fixtures/gradle-verification-metadata/locked-build/gradle/verification-metadata.xml")
+
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{})
+}
+
+func TestParseGradleVerificationMetadata_ReadWhenBuildHasNoLockfile(t *testing.T) {
+	t.Parallel()
+
+	packages, err := java.ParseGradleVerificationMetadata("../fixtures/gradle-verification-metadata/unlocked-build/gradle/verification-metadata.xml")
+
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.apache.pdfbox:pdfbox",
+			Version:        "2.0.17",
+			PackageManager: models.Gradle,
+			Ecosystem:      models.EcosystemMaven,
+		},
+	})
+}
+
 //nolint:paralleltest
 func TestParseGradleVerificationMetadata_OnePackage_MatcherFailed(t *testing.T) {
 	dir, err := os.Getwd()
