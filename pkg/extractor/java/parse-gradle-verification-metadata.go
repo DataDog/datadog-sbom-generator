@@ -170,7 +170,7 @@ func (e GradleVerificationMetadataExtractor) GetArtifact(f extractor.DepFile, ct
 var _ extractor.ArtifactExtractor = GradleVerificationMetadataExtractor{}
 
 var GradleVerificationExtractor = GradleVerificationMetadataExtractor{
-	extractor.WithMatcher{Matchers: []extractor.Matcher{&BuildGradleMatcher{}}},
+	extractor.WithMatcher{Matchers: []extractor.Matcher{&BuildGradleMatcher{WholeBuild: true}}},
 }
 
 func ParseGradleVerificationMetadata(pathToLockfile string) ([]extractor.PackageDetails, error) {

@@ -15,6 +15,7 @@ import (
 )
 
 var buildGradleMatcher = java.BuildGradleMatcher{}
+var wholeBuildGradleMatcher = java.BuildGradleMatcher{WholeBuild: true}
 
 func TestBuildGradleMatcher_GetSourceFile_FileDoesNotExist(t *testing.T) {
 	t.Parallel()
@@ -67,12 +68,26 @@ func TestBuilGradleMatcher_GetSourceFile_VerificationMetadata_Groovy(t *testing.
 		t.Errorf("Got unexpected error: %v", err)
 	}
 
-	sourceFile, err := buildGradleMatcher.GetSourceFile(lockFile)
+	sourceFile, err := wholeBuildGradleMatcher.GetSourceFile(lockFile)
 	if err != nil {
 		t.Errorf("Got unexpected error: %v", err)
 	}
 
 	assert.Equal(t, sourcefilePath, sourceFile.Path())
+}
+
+func TestBuildGradleMatcher_GetSourceFile_Lockfile_NoParentFallback(t *testing.T) {
+	t.Parallel()
+
+	// worker/ uses a custom build file name, so only the root has a build.gradle.kts.
+	lockFile, err := extractor.OpenLocalDepFile("../fixtures/build-gradle/custom-build-file-name/worker/gradle.lockfile")
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	sourceFile, err := buildGradleMatcher.GetSourceFile(lockFile)
+	testutil.ExpectErrIs(t, err, fs.ErrNotExist)
+	assert.Equal(t, "", sourceFile.Path())
 }
 
 func TestBuilGradleMatcher_GetSourceFile_Lockfile_Kotlin(t *testing.T) {
@@ -113,7 +128,7 @@ func TestBuilGradleMatcher_GetSourceFile_VerificationMetadata_Kotlin(t *testing.
 		t.Errorf("Got unexpected error: %v", err)
 	}
 
-	sourceFile, err := buildGradleMatcher.GetSourceFile(lockFile)
+	sourceFile, err := wholeBuildGradleMatcher.GetSourceFile(lockFile)
 	if err != nil {
 		t.Errorf("Got unexpected error: %v", err)
 	}
@@ -384,7 +399,7 @@ func TestBuildGradleMatcher_Match_MultiModule(t *testing.T) {
 		},
 	}
 
-	err = buildGradleMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	err = wholeBuildGradleMatcher.Match(sourceFile, packages, testutil.GetTestContext())
 	if err != nil {
 		t.Errorf("Got unexpected error: %v", err)
 	}

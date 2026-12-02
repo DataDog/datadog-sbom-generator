@@ -530,3 +530,62 @@ func TestGradleLockExtractor_GetArtifact_InheritsGroupFromRootBuildFile(t *testi
 	assert.Equal(t, "com.datadoghq:communication", artifact.Name)
 	assert.Equal(t, buildFilePath, artifact.Filename)
 }
+
+func TestParseGradleLock_MultiModule_OwnBuildFileOnly(t *testing.T) {
+	t.Parallel()
+
+	// Built here because other tests in this package swap java.GradleExtractor.Matchers for mocks.
+	gradleExtractor := java.GradleLockExtractor{
+		WithMatcher: extractor.WithMatcher{Matchers: []extractor.Matcher{&java.BuildGradleMatcher{}}},
+	}
+	lockfilePath := "../fixtures/build-gradle/multi-module-lockfile/gradle.lockfile"
+	packages, err := extractor.ExtractFromFile(lockfilePath, gradleExtractor)
+	require.NoError(t, err)
+
+	lockfile, err := extractor.OpenLocalDepFile(lockfilePath)
+	require.NoError(t, err)
+	buildFile, err := extractor.OpenLocalDepFile("../fixtures/build-gradle/multi-module-lockfile/build.gradle")
+	require.NoError(t, err)
+
+	// spring-security-crypto comes through module-a's api dependency. Only module-a/build.gradle declares it,
+	// so it keeps its lockfile location instead of pointing to another project's build file.
+	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "com.fasterxml.jackson.core:jackson-databind",
+			Version:        "2.15.0",
+			DepGroups:      []string{"compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath"},
+			PackageManager: models.Gradle,
+			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 3, End: 70},
+				Filename: buildFile.Path(),
+			},
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 46, End: 62},
+				Filename: buildFile.Path(),
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 63, End: 69},
+				Filename: buildFile.Path(),
+			},
+			LocationRole: models.LocationRoleManifest,
+		},
+		{
+			Name:           "org.springframework.security:spring-security-crypto",
+			Version:        "5.7.3",
+			DepGroups:      []string{"compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath"},
+			PackageManager: models.Gradle,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 5, End: 5},
+				Column:   models.Position{Start: 1, End: 134},
+				Filename: lockfile.Path(),
+			},
+			LocationRole: models.LocationRoleLockfile,
+		},
+	})
+}

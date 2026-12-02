@@ -1,0 +1,3 @@
+rootProject.name = 'multi-module-lockfile'
+
+include 'module-a'
