@@ -618,3 +618,40 @@ func TestCargoTomlMatcher_Match_TableForm(t *testing.T) {
 		},
 	})
 }
+
+func TestCargoTomlMatcher_Match_Workspace(t *testing.T) {
+	t.Parallel()
+
+	sourceFile, err := extractor.OpenLocalDepFile("../fixtures/cargo/workspace/Cargo.toml")
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+	parserManifest := filepath.Join(filepath.Dir(sourceFile.Path()), "crates", "parser", "Cargo.toml")
+	codecManifest := filepath.Join(filepath.Dir(sourceFile.Path()), "crates", "codec", "Cargo.toml")
+
+	packages := []extractor.PackageDetails{
+		{Name: "log", Version: "0.4.22", PackageManager: models.Crates},
+		{Name: "memchr", Version: "2.7.4", PackageManager: models.Crates},
+		{Name: "nom", Version: "7.1.3", PackageManager: models.Crates},
+		{Name: "nom", Version: "8.0.0", PackageManager: models.Crates},
+		{Name: "serde", Version: "1.0.228", PackageManager: models.Crates},
+	}
+	err = cargoTomlMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	direct := map[string]string{}
+	for _, pkg := range packages {
+		if pkg.IsDirect {
+			direct[pkg.Name+"@"+pkg.Version] = pkg.BlockLocation.Filename
+		}
+	}
+	// Members declare the dependencies, inheriting the version from [workspace.dependencies];
+	// memchr is only transitive, and nom 7 doesn't satisfy the workspace's "8.0".
+	assert.Equal(t, map[string]string{
+		"log@0.4.22":    codecManifest,
+		"nom@8.0.0":     parserManifest,
+		"serde@1.0.228": codecManifest,
+	}, direct)
+}
