@@ -188,4 +188,8 @@ type MavenInstallExtractor struct{}
 // Matcher Types
 // ============================================================================
 
-type BuildGradleMatcher struct{}
+// WholeBuild is for verification-metadata.xml, which covers every project of the build:
+// it also reads ../build.gradle(.kts) and every build file below it. Lockfiles are per project.
+type BuildGradleMatcher struct {
+	WholeBuild bool
+}
