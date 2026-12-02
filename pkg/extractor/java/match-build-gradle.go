@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/DataDog/datadog-sbom-generator/internal/cachedregexp"
 	"github.com/DataDog/datadog-sbom-generator/internal/utility/fileposition"
 	"github.com/DataDog/datadog-sbom-generator/pkg/extractor"
 	"github.com/DataDog/datadog-sbom-generator/pkg/models"
@@ -121,7 +122,7 @@ func (m BuildGradleMatcher) matchFileContent(content []byte, sourcePath string, 
 		for key, pkg := range packages {
 			group, artifact, _ := strings.Cut(pkg.Name, ":")
 			// TODO: what to do if, while using extended format, components are split in multiple lines?
-			if strings.Contains(line, group) && strings.Contains(line, artifact) {
+			if containsGradleToken(line, group) && containsGradleToken(line, artifact) {
 				// If we find the dependency in build.gradle, it's a direct dependency
 				packages[key].IsDirect = true
 
@@ -130,7 +131,8 @@ func (m BuildGradleMatcher) matchFileContent(content []byte, sourcePath string, 
 					packages[key].DepGroups = append(packages[key].DepGroups, scope)
 				}
 
-				if strings.Contains(line, pkg.Version) {
+				// Keep the first matching declaration.
+				if packages[key].LocationRole != models.LocationRoleManifest && containsGradleToken(line, pkg.Version) {
 					startColumn := fileposition.GetFirstNonEmptyCharacterIndexInLine(line)
 					endColumn := fileposition.GetLastNonEmptyCharacterIndexInLine(line)
 
@@ -156,6 +158,16 @@ func (m BuildGradleMatcher) matchFileContent(content []byte, sourcePath string, 
 			}
 		}
 	}
+}
+
+// containsGradleToken reports whether token appears in line as a whole coordinate part,
+// bounded by quotes, colons or @, so that h2 doesn't match h2-mvstore and 1.4.20 doesn't match 1.4.200.
+func containsGradleToken(line string, token string) bool {
+	if !strings.Contains(line, token) {
+		return false
+	}
+
+	return cachedregexp.MustCompile(`['":]` + cachedregexp.QuoteMeta(token) + `['":@]`).MatchString(line)
 }
 
 /*
