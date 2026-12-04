@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -75,7 +76,19 @@ func extractComponentPositions(lines []string) map[string][]models.FilePosition 
 	return positions
 }
 
+// isGradleBuildRoot reports whether dir has a settings file, which makes it the root of a separate build.
+func isGradleBuildRoot(dir string) bool {
+	for _, name := range []string{settingsGradleFilename, settingsGradleKtsFilename} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+
+	return false
+}
+
 // hasGradleLockfile reports whether a project of the build rooted at buildRoot has a gradle.lockfile.
+// Nested builds are skipped: their lockfiles don't cover this build.
 func hasGradleLockfile(buildRoot string) bool {
 	found := false
 	_ = filepath.WalkDir(buildRoot, func(path string, d fs.DirEntry, err error) error {
@@ -84,7 +97,7 @@ func hasGradleLockfile(buildRoot string) bool {
 		}
 
 		if d.IsDir() {
-			if path != buildRoot && (strings.HasPrefix(d.Name(), ".") || d.Name() == "build") {
+			if path != buildRoot && (strings.HasPrefix(d.Name(), ".") || d.Name() == "build" || isGradleBuildRoot(path)) {
 				return filepath.SkipDir
 			}
 
@@ -107,7 +120,8 @@ func (e GradleVerificationMetadataExtractor) Extract(f extractor.DepFile, contex
 
 	// The lockfiles list what each project resolves. This file would duplicate them,
 	// and it also keeps versions and parent POMs that no project uses.
-	if gradleDir := filepath.Dir(f.Path()); filepath.Base(gradleDir) == "gradle" && hasGradleLockfile(filepath.Dir(gradleDir)) {
+	lockfilesScanned := len(context.EnabledParsers) == 0 || context.EnabledParsers[models.GradleFilePath.String()]
+	if gradleDir := filepath.Dir(f.Path()); lockfilesScanned && filepath.Base(gradleDir) == "gradle" && hasGradleLockfile(filepath.Dir(gradleDir)) {
 		context.Reporter.Verbosef("Skipping %s: the build has a %s\n", f.Path(), models.GradleFilePath)
 
 		return []extractor.PackageDetails{}, nil
