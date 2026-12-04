@@ -144,6 +144,110 @@ func TestParseGradleVerificationMetadata_OnePackage(t *testing.T) {
 	})
 }
 
+// Built here because other tests in this package swap java.GradleVerificationExtractor.Matchers for mocks.
+var gradleVerificationExtractor = java.GradleVerificationMetadataExtractor{
+	WithMatcher: extractor.WithMatcher{Matchers: []extractor.Matcher{&java.BuildGradleMatcher{WholeBuild: true}}},
+}
+
+func TestParseGradleVerificationMetadata_SkippedWhenBuildHasLockfile(t *testing.T) {
+	t.Parallel()
+
+	// Only the :app subproject has a gradle.lockfile.
+	packages, err := java.ParseGradleVerificationMetadata("../fixtures/gradle-verification-metadata/locked-build/gradle/verification-metadata.xml")
+
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{})
+}
+
+func TestParseGradleVerificationMetadata_ReadWhenBuildHasNoLockfile(t *testing.T) {
+	t.Parallel()
+
+	packages, err := extractor.ExtractFromFile("../fixtures/gradle-verification-metadata/unlocked-build/gradle/verification-metadata.xml", gradleVerificationExtractor)
+
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.apache.pdfbox:pdfbox",
+			Version:        "2.0.17",
+			PackageManager: models.Gradle,
+			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
+		},
+	})
+}
+
+func TestParseGradleVerificationMetadata_ReadWhenOnlyNestedBuildHasLockfile(t *testing.T) {
+	t.Parallel()
+
+	// samples/demo has its own settings file: it's a separate build, and its gradle.lockfile doesn't cover this one.
+	packages, err := extractor.ExtractFromFile("../fixtures/gradle-verification-metadata/nested-locked-build/gradle/verification-metadata.xml", gradleVerificationExtractor)
+
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.apache.pdfbox:pdfbox",
+			Version:        "2.0.17",
+			PackageManager: models.Gradle,
+			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
+		},
+	})
+}
+
+func TestParseGradleVerificationMetadata_ReadWhenOnlyBuildSrcHasLockfile(t *testing.T) {
+	t.Parallel()
+
+	// buildSrc is a separate build even without a settings file, and its gradle.lockfile only covers build logic.
+	packages, err := extractor.ExtractFromFile("../fixtures/gradle-verification-metadata/buildsrc-locked-build/gradle/verification-metadata.xml", gradleVerificationExtractor)
+
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.apache.pdfbox:pdfbox",
+			Version:        "2.0.17",
+			PackageManager: models.Gradle,
+			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
+		},
+	})
+}
+
+func TestParseGradleVerificationMetadata_ReadWhenLockfileParserDisabled(t *testing.T) {
+	t.Parallel()
+
+	// The build has a gradle.lockfile, but it won't be scanned, so this file is still read.
+	context := testutil.GetTestContext()
+	context.EnabledParsers = map[string]bool{models.GradleVerificationFilePath.String(): true}
+
+	packages, err := extractor.ExtractFromFileWithContext("../fixtures/gradle-verification-metadata/locked-build/gradle/verification-metadata.xml", gradleVerificationExtractor, context)
+
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.apache.pdfbox:pdfbox",
+			Version:        "2.0.17",
+			PackageManager: models.Gradle,
+			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
+		},
+	})
+}
+
 //nolint:paralleltest
 func TestParseGradleVerificationMetadata_OnePackage_MatcherFailed(t *testing.T) {
 	dir, err := os.Getwd()
