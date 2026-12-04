@@ -144,6 +144,11 @@ func TestParseGradleVerificationMetadata_OnePackage(t *testing.T) {
 	})
 }
 
+// Built here because other tests in this package swap java.GradleVerificationExtractor.Matchers for mocks.
+var gradleVerificationExtractor = java.GradleVerificationMetadataExtractor{
+	WithMatcher: extractor.WithMatcher{Matchers: []extractor.Matcher{&java.BuildGradleMatcher{WholeBuild: true}}},
+}
+
 func TestParseGradleVerificationMetadata_SkippedWhenBuildHasLockfile(t *testing.T) {
 	t.Parallel()
 
@@ -160,7 +165,7 @@ func TestParseGradleVerificationMetadata_SkippedWhenBuildHasLockfile(t *testing.
 func TestParseGradleVerificationMetadata_ReadWhenBuildHasNoLockfile(t *testing.T) {
 	t.Parallel()
 
-	packages, err := java.ParseGradleVerificationMetadata("../fixtures/gradle-verification-metadata/unlocked-build/gradle/verification-metadata.xml")
+	packages, err := extractor.ExtractFromFile("../fixtures/gradle-verification-metadata/unlocked-build/gradle/verification-metadata.xml", gradleVerificationExtractor)
 
 	if err != nil {
 		t.Errorf("Got unexpected error: %v", err)
@@ -172,6 +177,7 @@ func TestParseGradleVerificationMetadata_ReadWhenBuildHasNoLockfile(t *testing.T
 			Version:        "2.0.17",
 			PackageManager: models.Gradle,
 			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
 		},
 	})
 }
@@ -180,7 +186,7 @@ func TestParseGradleVerificationMetadata_ReadWhenOnlyNestedBuildHasLockfile(t *t
 	t.Parallel()
 
 	// samples/demo has its own settings file: it's a separate build, and its gradle.lockfile doesn't cover this one.
-	packages, err := java.ParseGradleVerificationMetadata("../fixtures/gradle-verification-metadata/nested-locked-build/gradle/verification-metadata.xml")
+	packages, err := extractor.ExtractFromFile("../fixtures/gradle-verification-metadata/nested-locked-build/gradle/verification-metadata.xml", gradleVerificationExtractor)
 
 	if err != nil {
 		t.Errorf("Got unexpected error: %v", err)
@@ -192,6 +198,7 @@ func TestParseGradleVerificationMetadata_ReadWhenOnlyNestedBuildHasLockfile(t *t
 			Version:        "2.0.17",
 			PackageManager: models.Gradle,
 			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
 		},
 	})
 }
@@ -203,7 +210,7 @@ func TestParseGradleVerificationMetadata_ReadWhenLockfileParserDisabled(t *testi
 	context := testutil.GetTestContext()
 	context.EnabledParsers = map[string]bool{models.GradleVerificationFilePath.String(): true}
 
-	packages, err := extractor.ExtractFromFileWithContext("../fixtures/gradle-verification-metadata/locked-build/gradle/verification-metadata.xml", java.GradleVerificationExtractor, context)
+	packages, err := extractor.ExtractFromFileWithContext("../fixtures/gradle-verification-metadata/locked-build/gradle/verification-metadata.xml", gradleVerificationExtractor, context)
 
 	if err != nil {
 		t.Errorf("Got unexpected error: %v", err)
@@ -215,6 +222,7 @@ func TestParseGradleVerificationMetadata_ReadWhenLockfileParserDisabled(t *testi
 			Version:        "2.0.17",
 			PackageManager: models.Gradle,
 			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
 		},
 	})
 }
