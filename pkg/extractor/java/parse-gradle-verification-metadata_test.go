@@ -203,6 +203,27 @@ func TestParseGradleVerificationMetadata_ReadWhenOnlyNestedBuildHasLockfile(t *t
 	})
 }
 
+func TestParseGradleVerificationMetadata_ReadWhenOnlyBuildSrcHasLockfile(t *testing.T) {
+	t.Parallel()
+
+	// buildSrc is a separate build even without a settings file, and its gradle.lockfile only covers build logic.
+	packages, err := extractor.ExtractFromFile("../fixtures/gradle-verification-metadata/buildsrc-locked-build/gradle/verification-metadata.xml", gradleVerificationExtractor)
+
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.apache.pdfbox:pdfbox",
+			Version:        "2.0.17",
+			PackageManager: models.Gradle,
+			Ecosystem:      models.EcosystemMaven,
+			IsDirect:       true,
+		},
+	})
+}
+
 func TestParseGradleVerificationMetadata_ReadWhenLockfileParserDisabled(t *testing.T) {
 	t.Parallel()
 
