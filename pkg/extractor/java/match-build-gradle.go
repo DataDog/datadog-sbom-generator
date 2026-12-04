@@ -119,6 +119,10 @@ func (m BuildGradleMatcher) matchFileContent(content []byte, sourcePath string, 
 
 	for index, line := range lines {
 		lineNumber := index + 1
+		if isCommentLine(line) {
+			continue
+		}
+
 		for key, pkg := range packages {
 			group, artifact, _ := strings.Cut(pkg.Name, ":")
 			// TODO: what to do if, while using extended format, components are split in multiple lines?
@@ -149,7 +153,7 @@ func (m BuildGradleMatcher) matchFileContent(content []byte, sourcePath string, 
 						packages[key].NameLocation = nameLocation
 					}
 
-					versionLocation := fileposition.ExtractDelimitedRegexpPositionInBlock([]string{line}, pkg.Version, lineNumber, "['\":]", "['\"]")
+					versionLocation := fileposition.ExtractDelimitedRegexpPositionInBlock([]string{line}, pkg.Version, lineNumber, "['\":]", "['\":@!]")
 					if versionLocation != nil {
 						versionLocation.Filename = sourcePath
 						packages[key].VersionLocation = versionLocation
@@ -160,14 +164,22 @@ func (m BuildGradleMatcher) matchFileContent(content []byte, sourcePath string, 
 	}
 }
 
+// isCommentLine reports whether line starts a comment or continues a block comment.
+func isCommentLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+
+	return strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*")
+}
+
 // containsGradleToken reports whether token appears in line as a whole coordinate part,
-// bounded by quotes, colons or @, so that h2 doesn't match h2-mvstore and 1.4.20 doesn't match 1.4.200.
+// bounded by quotes, colons, @ or the ! of a strict version (1.0!!),
+// so that h2 doesn't match h2-mvstore and 1.4.20 doesn't match 1.4.200.
 func containsGradleToken(line string, token string) bool {
 	if !strings.Contains(line, token) {
 		return false
 	}
 
-	return cachedregexp.MustCompile(`['":]` + cachedregexp.QuoteMeta(token) + `['":@]`).MatchString(line)
+	return cachedregexp.MustCompile(`['":]` + cachedregexp.QuoteMeta(token) + `['":@!]`).MatchString(line)
 }
 
 /*

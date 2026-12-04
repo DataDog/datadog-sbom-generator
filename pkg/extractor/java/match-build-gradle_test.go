@@ -557,3 +557,108 @@ func TestBuildGradleMatcher_Match_VersionPrefix(t *testing.T) {
 		},
 	})
 }
+
+func TestBuildGradleMatcher_Match_SkipsComments(t *testing.T) {
+	t.Parallel()
+
+	sourceFile, err := extractor.OpenLocalDepFile("../fixtures/build-gradle/comments-and-strict-versions/build.gradle.kts")
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	packages := []extractor.PackageDetails{
+		{
+			Name:           "com.fasterxml.jackson.core:jackson-databind",
+			Version:        "2.15.0",
+			PackageManager: models.Gradle,
+		},
+		{
+			Name:           "org.apache.commons:commons-lang3",
+			Version:        "3.12.0",
+			PackageManager: models.Gradle,
+		},
+	}
+
+	err = buildGradleMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	// jackson-databind points to its active declaration, not the comment above it. commons-lang3 is only in a comment.
+	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "com.fasterxml.jackson.core:jackson-databind",
+			Version:        "2.15.0",
+			PackageManager: models.Gradle,
+			IsDirect:       true,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 3, End: 71},
+				Filename: sourceFile.Path(),
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 46, End: 62},
+				Filename: sourceFile.Path(),
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 11, End: 11},
+				Column:   models.Position{Start: 63, End: 69},
+				Filename: sourceFile.Path(),
+			},
+		},
+		{
+			Name:           "org.apache.commons:commons-lang3",
+			Version:        "3.12.0",
+			PackageManager: models.Gradle,
+		},
+	})
+}
+
+func TestBuildGradleMatcher_Match_StrictVersion(t *testing.T) {
+	t.Parallel()
+
+	sourceFile, err := extractor.OpenLocalDepFile("../fixtures/build-gradle/comments-and-strict-versions/build.gradle.kts")
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	packages := []extractor.PackageDetails{
+		{
+			Name:           "org.slf4j:slf4j-api",
+			Version:        "2.0.9",
+			PackageManager: models.Gradle,
+		},
+	}
+
+	err = buildGradleMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.slf4j:slf4j-api",
+			Version:        "2.0.9",
+			PackageManager: models.Gradle,
+			IsDirect:       true,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 15, End: 15},
+				Column:   models.Position{Start: 3, End: 48},
+				Filename: sourceFile.Path(),
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 15, End: 15},
+				Column:   models.Position{Start: 29, End: 38},
+				Filename: sourceFile.Path(),
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 15, End: 15},
+				Column:   models.Position{Start: 39, End: 44},
+				Filename: sourceFile.Path(),
+			},
+		},
+	})
+}
