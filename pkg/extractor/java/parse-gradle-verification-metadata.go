@@ -88,7 +88,7 @@ func isGradleBuildRoot(dir string) bool {
 }
 
 // hasGradleLockfile reports whether a project of the build rooted at buildRoot has a gradle.lockfile.
-// Nested builds are skipped: their lockfiles don't cover this build.
+// Nested builds, buildSrc included, are skipped: their lockfiles don't cover this build.
 func hasGradleLockfile(buildRoot string) bool {
 	found := false
 	_ = filepath.WalkDir(buildRoot, func(path string, d fs.DirEntry, err error) error {
@@ -97,7 +97,7 @@ func hasGradleLockfile(buildRoot string) bool {
 		}
 
 		if d.IsDir() {
-			if path != buildRoot && (strings.HasPrefix(d.Name(), ".") || d.Name() == "build" || isGradleBuildRoot(path)) {
+			if path != buildRoot && (strings.HasPrefix(d.Name(), ".") || d.Name() == "build" || path == filepath.Join(buildRoot, "buildSrc") || isGradleBuildRoot(path)) {
 				return filepath.SkipDir
 			}
 
