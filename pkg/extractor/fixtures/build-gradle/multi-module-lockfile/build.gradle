@@ -1,0 +1,16 @@
+plugins {
+  id 'java'
+}
+
+repositories {
+  mavenCentral()
+}
+
+dependencies {
+  implementation project(':module-a')
+  implementation 'com.fasterxml.jackson.core:jackson-databind:2.15.0'
+}
+
+dependencyLocking {
+  lockAllConfigurations()
+}

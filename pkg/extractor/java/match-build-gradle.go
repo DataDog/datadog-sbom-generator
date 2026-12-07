@@ -21,11 +21,11 @@ func (m BuildGradleMatcher) GetSourceFile(sourceFile extractor.DepFile) (extract
 
 	// gradle verification metadata (<rootdir>/gradle/verification-metadata.xml)
 	relativePath := "../" + buildGradleFilename
-	if err != nil {
+	if err != nil && m.WholeBuild {
 		// groovy
 		sourcefile, err = sourceFile.Open(relativePath)
 	}
-	if err != nil {
+	if err != nil && m.WholeBuild {
 		// kotlin
 		sourcefile, err = sourceFile.Open("../" + buildGradleKtsFilename)
 	}
@@ -41,6 +41,10 @@ func (m BuildGradleMatcher) Match(sourceFile extractor.DepFile, packages []extra
 	}
 
 	m.matchFileContent(content, sourceFile.Path(), packages)
+
+	if !m.WholeBuild {
+		return nil
+	}
 
 	buildGradlePath := sourceFile.Path()
 	projectRoot := filepath.Dir(buildGradlePath)
