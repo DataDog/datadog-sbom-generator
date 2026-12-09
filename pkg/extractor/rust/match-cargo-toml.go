@@ -2,6 +2,7 @@ package rust
 
 import (
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -16,6 +17,10 @@ type CargoToml struct {
 	Dependencies map[string]interface{} `toml:"dependencies"`
 	DevDeps      map[string]interface{} `toml:"dev-dependencies"`
 	BuildDeps    map[string]interface{} `toml:"build-dependencies"`
+	Workspace    struct {
+		Members      []string               `toml:"members"`
+		Dependencies map[string]interface{} `toml:"dependencies"`
+	} `toml:"workspace"`
 }
 
 func (m CargoTomlMatcher) GetSourceFile(depFile extractor.DepFile) (extractor.DepFile, error) {
@@ -34,14 +39,57 @@ func (m CargoTomlMatcher) Match(sourceFile extractor.DepFile, packages []extract
 		return err
 	}
 
-	lines := fileposition.BytesToLines(content)
+	workspaceDeps := parsed.Workspace.Dependencies
+	matchManifest(parsed, content, packages, sourceFile.Path(), workspaceDeps)
 
-	// Process each dependency section
-	processDependencySection(parsed.Dependencies, packages, lines, sourceFile.Path(), "")
-	processDependencySection(parsed.DevDeps, packages, lines, sourceFile.Path(), "dev")
-	processDependencySection(parsed.BuildDeps, packages, lines, sourceFile.Path(), "build")
+	// In a workspace, the members declare the dependencies, often as `name.workspace = true`
+	// pointing at the root's [workspace.dependencies].
+	for _, memberPath := range workspaceMemberManifests(sourceFile.Path(), parsed.Workspace.Members) {
+		memberFile, err := sourceFile.Open(memberPath)
+		if err != nil {
+			continue
+		}
+		memberContent, err := io.ReadAll(memberFile)
+		memberFile.Close()
+		if err != nil {
+			continue
+		}
+		var member CargoToml
+		if err := toml.Unmarshal(memberContent, &member); err != nil {
+			continue
+		}
+		matchManifest(member, memberContent, packages, memberFile.Path(), workspaceDeps)
+	}
 
 	return nil
+}
+
+func matchManifest(manifest CargoToml, content []byte, packages []extractor.PackageDetails, filePath string, workspaceDeps map[string]interface{}) {
+	lines := fileposition.BytesToLines(content)
+	processDependencySection(manifest.Dependencies, packages, lines, filePath, "", workspaceDeps)
+	processDependencySection(manifest.DevDeps, packages, lines, filePath, "dev", workspaceDeps)
+	processDependencySection(manifest.BuildDeps, packages, lines, filePath, "build", workspaceDeps)
+}
+
+// workspaceMemberManifests returns the absolute paths of the member Cargo.toml files, expanding
+// glob members such as "crates/*".
+func workspaceMemberManifests(rootPath string, members []string) []string {
+	rootDir := filepath.Dir(rootPath)
+	var manifests []string
+	for _, member := range members {
+		dirs, err := filepath.Glob(filepath.Join(rootDir, filepath.FromSlash(member)))
+		if err != nil {
+			continue
+		}
+		for _, dir := range dirs {
+			manifest := filepath.Join(dir, "Cargo.toml")
+			if manifest != rootPath {
+				manifests = append(manifests, manifest)
+			}
+		}
+	}
+
+	return manifests
 }
 
 // processDependencySection cross-references a dependency section from Cargo.toml with the full
@@ -52,7 +100,7 @@ func (m CargoTomlMatcher) Match(sourceFile extractor.DepFile, packages []extract
 //   - IsDirect = true (distinguishes from transitive dependencies)
 //   - File positions (BlockLocation, NameLocation, VersionLocation) for the declaration
 //   - Dependency group tag (e.g., "dev", "build")
-func processDependencySection(deps map[string]interface{}, packages []extractor.PackageDetails, lines []string, filePath string, depGroup string) {
+func processDependencySection(deps map[string]interface{}, packages []extractor.PackageDetails, lines []string, filePath string, depGroup string, workspaceDeps map[string]interface{}) {
 	if deps == nil {
 		return
 	}
@@ -61,6 +109,10 @@ func processDependencySection(deps map[string]interface{}, packages []extractor.
 	for depName, depValue := range deps {
 		// Extract version requirement from the dependency value
 		versionReq := extractVersionRequirement(depValue)
+		inherited := isWorkspaceInherited(depValue)
+		if inherited {
+			versionReq = extractVersionRequirement(workspaceDeps[depName])
+		}
 
 		// Find matching package from Cargo.lock by name AND version
 		// (Cargo.lock can have multiple versions of the same package)
@@ -74,8 +126,18 @@ func processDependencySection(deps map[string]interface{}, packages []extractor.
 				continue
 			}
 
-			// Search for this package name and version in the raw content to get positions
-			if found := findPackagePositions(&packages[key], depName, versionReq, lines, filePath); found {
+			// Another manifest already declared it: keep that first location.
+			if packages[key].IsDirect {
+				break
+			}
+
+			// Search for this package name and version in the raw content to get positions.
+			// An inherited dependency's line carries no version.
+			lineVersionReq := versionReq
+			if inherited {
+				lineVersionReq = ""
+			}
+			if found := findPackagePositions(&packages[key], depName, lineVersionReq, lines, filePath); found {
 				packages[key].IsDirect = true
 
 				// Set dependency group if specified
@@ -87,6 +149,18 @@ func processDependencySection(deps map[string]interface{}, packages []extractor.
 			break
 		}
 	}
+}
+
+// isWorkspaceInherited reports whether a dependency inherits its declaration from the workspace,
+// written `name.workspace = true` or `name = { workspace = true }`.
+func isWorkspaceInherited(depValue interface{}) bool {
+	table, ok := depValue.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	inherited, _ := table["workspace"].(bool)
+
+	return inherited
 }
 
 // extractVersionRequirement extracts the version requirement from a Cargo.toml dependency value.
@@ -145,7 +219,8 @@ func findPackagePositions(pkg *extractor.PackageDetails, depName string, version
 
 		// Check if this line contains the dependency declaration
 		// Must be exact match: package name followed by whitespace and =
-		if strings.HasPrefix(trimmedLine, lowerDepName+" =") || strings.HasPrefix(trimmedLine, lowerDepName+"=") {
+		if strings.HasPrefix(trimmedLine, lowerDepName+" =") || strings.HasPrefix(trimmedLine, lowerDepName+"=") ||
+			strings.HasPrefix(trimmedLine, lowerDepName+".workspace") {
 			// If we have a version requirement, check that this line contains it
 			if versionReq != "" && !strings.Contains(line, "\""+versionReq+"\"") {
 				// This line has the package name but different version requirement, keep searching
