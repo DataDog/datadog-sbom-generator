@@ -645,11 +645,7 @@ func scopeSymbol(obj *ScopeNode) *Symbol {
 	}
 }
 
-func (t *SymbolTable) lookupInScope(scope *ScopeNode, name string, kind lookupKind, state *resolveState) (*Symbol, bool) {
-	if scope == nil || state.visitedScopes[scope] {
-		return nil, false
-	}
-
+func lookupDirectInScope(scope *ScopeNode, name string, kind lookupKind) (*Symbol, bool) {
 	if kind == lookupType {
 		if typ, ok := scope.Types[name]; ok {
 			return scopeSymbol(typ), true
@@ -657,35 +653,86 @@ func (t *SymbolTable) lookupInScope(scope *ScopeNode, name string, kind lookupKi
 		if obj, ok := scope.Objects[name]; ok {
 			return scopeSymbol(obj), true
 		}
-	} else {
-		if sym, ok := scope.Symbols[name]; ok {
-			return sym, true
-		}
-		if obj, ok := scope.Objects[name]; ok {
-			return scopeSymbol(obj), true
-		}
+
+		return nil, false
 	}
 
-	if len(scope.Parents) == 0 {
-		return nil, false
+	if sym, ok := scope.Symbols[name]; ok {
+		return sym, true
+	}
+	if obj, ok := scope.Objects[name]; ok {
+		return scopeSymbol(obj), true
+	}
+
+	return nil, false
+}
+
+func (t *SymbolTable) linearizeScope(scope *ScopeNode, state *resolveState) []*ScopeNode {
+	if scope == nil || state.visitedScopes[scope] {
+		return nil
 	}
 
 	state.visitedScopes[scope] = true
 	defer delete(state.visitedScopes, scope)
+
+	if len(scope.Parents) == 0 {
+		return []*ScopeNode{scope}
+	}
 
 	parentCtx := EvalContext{
 		File:      scope.File,
 		Scope:     parentScopePath(scope.Path),
 		ScopeNode: scope.Parent,
 	}
-	// Traverse parents right-to-left so rightmost mixins take precedence per Scala linearization.
+
+	var raw []*ScopeNode
 	for i := len(scope.Parents) - 1; i >= 0; i-- {
 		parentParts := splitQualifiedName(scope.Parents[i])
 		parentSym, ok := t.resolveQualified(parentCtx, parentParts, lookupType, state)
 		if !ok || parentSym.Object == nil {
 			continue
 		}
-		if sym, found := t.lookupInScope(parentSym.Object, name, kind, state); found {
+		raw = append(raw, t.linearizeScope(parentSym.Object, state)...)
+	}
+
+	// Deduplicate keeping the rightmost occurrence per Scala linearization rules.
+	seen := make(map[*ScopeNode]bool, len(raw)+1)
+	seen[scope] = true
+	dedupRev := make([]*ScopeNode, 0, len(raw))
+	for i := len(raw) - 1; i >= 0; i-- {
+		sc := raw[i]
+		if seen[sc] {
+			continue
+		}
+		seen[sc] = true
+		dedupRev = append(dedupRev, sc)
+	}
+
+	result := make([]*ScopeNode, 0, 1+len(dedupRev))
+	result = append(result, scope)
+	for i := len(dedupRev) - 1; i >= 0; i-- {
+		result = append(result, dedupRev[i])
+	}
+
+	return result
+}
+
+func (t *SymbolTable) lookupInScope(scope *ScopeNode, name string, kind lookupKind, state *resolveState) (*Symbol, bool) {
+	if scope == nil || state.visitedScopes[scope] {
+		return nil, false
+	}
+
+	if sym, ok := lookupDirectInScope(scope, name, kind); ok {
+		return sym, true
+	}
+
+	if len(scope.Parents) == 0 {
+		return nil, false
+	}
+
+	lin := t.linearizeScope(scope, state)
+	for i := 1; i < len(lin); i++ {
+		if sym, found := lookupDirectInScope(lin[i], name, kind); found {
 			return sym, true
 		}
 	}
@@ -831,6 +878,9 @@ func (t *SymbolTable) resolveSettingAlias(
 	}
 
 	if !found {
+		if imported, ok := t.resolveImportedSettingKey(ctx, parts); ok {
+			return imported, true
+		}
 		// Unbound single identifier could be an sbt setting key not in knownSettingKeys.
 		if len(parts) == 1 {
 			return parts[0], true
@@ -850,6 +900,37 @@ func (t *SymbolTable) resolveSettingAlias(
 	defer delete(seen, sym.ID)
 
 	return t.resolveSettingAlias(sym.EvalContext(), sym.ExprNode, seen, depth+1)
+}
+
+func (t *SymbolTable) resolveImportedSettingKey(ctx EvalContext, parts []string) (string, bool) {
+	if ctx.File == nil || len(parts) == 0 {
+		return "", false
+	}
+	fileScope, ok := t.FileScopes[ctx.File]
+	if !ok {
+		return "", false
+	}
+
+	chain := scopeChain(fileScope, ctx)
+	for i := len(chain) - 1; i >= 0; i-- {
+		sc := chain[i]
+		for j := len(sc.Imports) - 1; j >= 0; j-- {
+			imp := sc.Imports[j]
+			origHead, selected := imp.Selected[parts[0]]
+			if !selected {
+				continue
+			}
+			expanded := make([]string, 0, len(imp.Prefix)+len(parts))
+			expanded = append(expanded, imp.Prefix...)
+			expanded = append(expanded, origHead)
+			expanded = append(expanded, parts[1:]...)
+			if stripped, matched := stripSbtKeysPrefix(expanded); matched {
+				return stripped, true
+			}
+		}
+	}
+
+	return "", false
 }
 
 func stripSbtKeysPrefix(parts []string) (string, bool) {

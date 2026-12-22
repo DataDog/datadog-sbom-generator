@@ -903,3 +903,120 @@ object TopObj {
 	require.True(t, ok)
 	assert.Equal(t, `"9.9.9"`, symbolExprText(rootTopVer))
 }
+
+func TestSymbolTableDiamondInheritanceLinearization(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path:    "build.sbt",
+				Content: []byte("val v = Deps.version\n"),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Diamond.scala",
+				Content: []byte(`
+trait Base {
+  val version = "1"
+  val baseOnly = "b"
+}
+trait Updated extends Base {
+  override val version = "2"
+}
+trait Other extends Base {
+  val otherOnly = "o"
+}
+object Deps extends Updated with Other
+
+trait CycleA extends CycleB
+trait CycleB extends CycleA
+object CyclicDeps extends CycleA
+`),
+			},
+		},
+	)
+
+	ctx := table.FileContext(parsed.SbtFiles[0])
+
+	// Linearization of Deps is Deps -> Other -> Updated -> Base, so Updated's override wins over Base.
+	verSym, ok := table.ResolveQualified(ctx, []string{"Deps", "version"})
+	require.True(t, ok)
+	assert.Equal(t, `"2"`, symbolExprText(verSym))
+
+	otherSym, ok := table.ResolveQualified(ctx, []string{"Deps", "otherOnly"})
+	require.True(t, ok)
+	assert.Equal(t, `"o"`, symbolExprText(otherSym))
+
+	baseSym, ok := table.ResolveQualified(ctx, []string{"Deps", "baseOnly"})
+	require.True(t, ok)
+	assert.Equal(t, `"b"`, symbolExprText(baseSym))
+
+	// Cyclic inheritance terminates cleanly without infinite recursion.
+	_, ok = table.ResolveQualified(ctx, []string{"CyclicDeps", "missing"})
+	assert.False(t, ok)
+}
+
+func TestSymbolTableRenamedSbtKeysSettingAlias(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+import sbt.Keys.{libraryDependencies => deps}
+import sbt.Keys.dependencyOverrides as overrides
+import sbt.{Keys => K}
+
+val alias = deps
+val overridesAlias = overrides
+val keyPrefixed = K.libraryDependencies
+
+val refDirect = deps
+val refAlias = alias
+val refOverridesDirect = overrides
+val refOverridesAlias = overridesAlias
+val refKeyPrefixed = keyPrefixed
+val refCrossFile = KeyAliases.libDeps
+`),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/KeyAliases.scala",
+				Content: []byte(`
+object KeyAliases {
+  import _root_.sbt.Keys.{libraryDependencies => importedDeps}
+  val libDeps = importedDeps
+}
+`),
+			},
+		},
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+
+	tests := []struct {
+		valName string
+		wantKey string
+	}{
+		{valName: "refDirect", wantKey: "libraryDependencies"},
+		{valName: "refAlias", wantKey: "libraryDependencies"},
+		{valName: "refOverridesDirect", wantKey: "dependencyOverrides"},
+		{valName: "refOverridesAlias", wantKey: "dependencyOverrides"},
+		{valName: "refKeyPrefixed", wantKey: "libraryDependencies"},
+		{valName: "refCrossFile", wantKey: "libraryDependencies"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.valName, func(t *testing.T) {
+			t.Parallel()
+			key, ok := table.ResolveSettingAlias(ctx, findValExprNode(t, sbt, tt.valName))
+			require.True(t, ok)
+			assert.Equal(t, tt.wantKey, key)
+		})
+	}
+}
