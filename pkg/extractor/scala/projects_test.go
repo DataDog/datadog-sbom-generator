@@ -1,0 +1,228 @@
+package scala_test
+
+import (
+	"testing"
+
+	"github.com/DataDog/datadog-sbom-generator/pkg/extractor/scala"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestProjectIndex_DiscoveryAndSettingsExpansion(t *testing.T) {
+	t.Parallel()
+
+	build := parseTestBuild(t, map[string]string{
+		"Common.scala": `
+object Common {
+  val scala213 = "2.13.14"
+  val baseSettings = Def.settings(
+    scalaVersion := scala213,
+    crossScalaVersions := Seq("2.12.20", scala213)
+  )
+}
+`,
+	}, map[string]string{
+		"build.sbt": `
+val extraSettings = Seq(crossScalaVersions += "3.3.3")
+val combined = Common.baseSettings ++ extraSettings
+val cycleA = Seq(cycleB)
+val cycleB = Seq(cycleA)
+
+lazy val root = (project in file("."))
+  .aggregate(core, api)
+
+lazy val core = (project in file("modules/core"))
+  .settings(Common.baseSettings)
+  .settings(scalaVersion := "2.13.15")
+
+lazy val util = project.in(file("modules") / "util")
+  .enablePlugins(FooPlugin)
+  .settings(combined: _*)
+
+lazy val api = Project("api-service", file("api"))
+  .settings(Common.baseSettings*)
+
+lazy val web = Project(id = "web-ui", base = file("./web/"))
+  .settings(cycleA)
+
+lazy val cli = project.settings(scalaVersion := "3.3.3")
+`,
+	})
+
+	st := scala.NewSymbolTable(build)
+	eval := scala.NewEvaluator(st)
+	idx := scala.NewProjectIndex(build, eval)
+
+	require.Len(t, idx.Subprojects(), 6)
+
+	root, ok := idx.Subproject("root")
+	require.True(t, ok)
+	assert.Equal(t, ".", root.Dir)
+
+	core, ok := idx.Subproject("core")
+	require.True(t, ok)
+	assert.Equal(t, "modules/core", core.Dir)
+	v, ok := idx.ScalaVersion("core")
+	require.True(t, ok)
+	assert.Equal(t, "2.13.15", v)
+	assert.Equal(t, []string{"2.12.20", "2.13.14"}, idx.CrossScalaVersions("core"))
+
+	util, ok := idx.Subproject("util")
+	require.True(t, ok)
+	assert.Equal(t, "modules/util", util.Dir)
+	assert.Equal(t, []string{"2.12.20", "2.13.14", "3.3.3"}, idx.CrossScalaVersions("util"))
+
+	// Lookup works by both explicit Project ID and val name.
+	apiByID, ok := idx.Subproject("api-service")
+	require.True(t, ok)
+	apiByVal, ok := idx.Subproject("api")
+	require.True(t, ok)
+	assert.Equal(t, apiByID.ID, apiByVal.ID)
+	assert.Equal(t, "api", apiByID.Dir)
+	v, ok = idx.ScalaVersion("api-service")
+	require.True(t, ok)
+	assert.Equal(t, "2.13.14", v)
+
+	// Named Project arguments + cyclic settings degrade cleanly.
+	web, ok := idx.Subproject("web-ui")
+	require.True(t, ok)
+	assert.Equal(t, "web", web.Dir)
+	_, ok = idx.ScalaVersion("web-ui")
+	assert.False(t, ok)
+
+	// Bare project.settings(...).
+	cli, ok := idx.Subproject("cli")
+	require.True(t, ok)
+	assert.Equal(t, "cli", cli.Dir)
+	v, ok = idx.ScalaVersion("cli")
+	require.True(t, ok)
+	assert.Equal(t, "3.3.3", v)
+}
+
+func TestProjectIndex_ScopePrecedence(t *testing.T) {
+	t.Parallel()
+
+	t.Run("subproject overrides ThisBuild overrides Global", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+Global / scalaVersion := "2.11.12"
+scalaVersion in ThisBuild := "2.12.20"
+scalaVersion := "2.13.14"
+
+lazy val root = (project in file("."))
+lazy val inherited = (project in file("inherited"))
+lazy val custom = (project in file("custom")).settings(scalaVersion := "3.3.3")
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+
+		// Bare root setting applies to "" and Dir == "." project.
+		v, ok := idx.ScalaVersion("")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+
+		v, ok = idx.ScalaVersion("root")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+
+		// Non-root subproject skips bare root setting and inherits ThisBuild.
+		v, ok = idx.ScalaVersion("inherited")
+		require.True(t, ok)
+		assert.Equal(t, "2.12.20", v)
+
+		// Subproject setting overrides ThisBuild and Global.
+		v, ok = idx.ScalaVersion("custom")
+		require.True(t, ok)
+		assert.Equal(t, "3.3.3", v)
+	})
+
+	t.Run("Global fallback when ThisBuild and subproject are omitted", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+scalaVersion in Global := "2.13.14"
+crossScalaVersions in Global := Seq("2.13.14", "3.3.3")
+lazy val core = (project in file("core"))
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		v, ok := idx.ScalaVersion("core")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+		assert.Equal(t, []string{"2.13.14", "3.3.3"}, idx.CrossScalaVersions("core"))
+	})
+
+	t.Run("inThisBuild and crossScalaVersions fallback when scalaVersion omitted", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+inThisBuild(List(
+  crossScalaVersions := Seq("2.13.14", "3.3.3")
+))
+lazy val svc = (project in file("svc")).settings(
+  crossScalaVersions ++= Seq("2.12.20")
+)
+lazy val plain = (project in file("plain"))
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+
+		v, ok := idx.ScalaVersion("plain")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+		assert.Equal(t, []string{"2.13.14", "3.3.3"}, idx.CrossScalaVersions("plain"))
+
+		v, ok = idx.ScalaVersion("svc")
+		require.True(t, ok)
+		assert.Equal(t, "2.12.20", v)
+	})
+
+	t.Run("nested ThisBuild inside subproject settings and dynamic degradation", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+lazy val root = (project in file(".")).settings(
+  ThisBuild / scalaVersion := "2.13.14"
+)
+lazy val dynamic = (project in file("dyn")).settings(
+  scalaVersion := if (true) "3.3.3" else "2.13.14"
+)
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		v, ok := idx.ScalaVersion("root")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+
+		// Dynamic subproject setting degrades to inherited ThisBuild.
+		v, ok = idx.ScalaVersion("dynamic")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+	})
+
+	t.Run("missing or fully dynamic versions degrade cleanly", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / scalaVersion := unknownFn()
+lazy val app = (project in file("app"))
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		v, ok := idx.ScalaVersion("app")
+		assert.False(t, ok)
+		assert.Empty(t, v)
+		assert.Nil(t, idx.CrossScalaVersions("app"))
+	})
+}
