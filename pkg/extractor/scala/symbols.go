@@ -179,9 +179,8 @@ type SymbolTable struct {
 	AutoImports       []*ScopeNode
 	SbtFiles          []*ParsedFile
 	ProjectScalaFiles []*ParsedFile
-	Settings          []SettingAssignment
-	ThisBuildSettings []BoundExpr
-	subprojects       map[string]*SubprojectSpec
+	Settings    []SettingAssignment
+	subprojects map[string]*SubprojectSpec
 }
 
 var knownSettingKeys = map[string]struct{}{
@@ -727,10 +726,11 @@ func (t *SymbolTable) indexScopedSettingsList(
 	}
 
 	if defaultScope == SettingScopeThisBuild {
-		t.ThisBuildSettings = append(t.ThisBuildSettings, BoundExpr{
-			File:  ctx.File,
-			Node:  node,
-			Scope: append([]string(nil), ctx.Scope...),
+		t.Settings = append(t.Settings, SettingAssignment{
+			Scope:        SettingScopeThisBuild,
+			File:         ctx.File,
+			LexicalScope: append([]string(nil), ctx.Scope...),
+			ValueNode:    node,
 		})
 	}
 }

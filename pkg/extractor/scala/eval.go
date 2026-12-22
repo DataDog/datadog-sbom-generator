@@ -1423,6 +1423,12 @@ func (e *Evaluator) collectVersionAssignments(key string, project string, state 
 	}
 
 	for _, a := range e.table.Settings {
+		if a.Key == "" && a.Scope == SettingScopeThisBuild {
+			ctx := EvalContext{File: a.File, Scope: a.LexicalScope}
+			thisBuildAssigns = append(thisBuildAssigns, e.extractSettingsFromExpr(ctx, a.ValueNode, key, SettingScopeThisBuild, "", state)...)
+
+			continue
+		}
 		if a.Key != key {
 			continue
 		}
@@ -1438,10 +1444,6 @@ func (e *Evaluator) collectVersionAssignments(key string, project string, state 
 		case SettingScopeGlobal:
 			globalAssigns = append(globalAssigns, a)
 		}
-	}
-
-	for _, expr := range e.table.ThisBuildSettings {
-		thisBuildAssigns = append(thisBuildAssigns, e.extractSettingsFromExpr(expr.Context(), expr.Node, key, SettingScopeThisBuild, "", state)...)
 	}
 
 	if project != "" {
