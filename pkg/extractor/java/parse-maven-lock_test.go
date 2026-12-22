@@ -3480,11 +3480,20 @@ func TestMavenLock_UnresolvedPluginVersionOverride(t *testing.T) {
 	require.NoError(t, err)
 
 	// A written version that can't be resolved hides the parent's version and the managed one: the version Maven
-	// uses is unknown, so the plugin is not reported.
+	// uses is unknown, so the plugin is not reported. The same goes for coordinates that are only partly resolved,
+	// like 3.4.2${env.JAR_SUFFIX}, directly or through a property, while a property that resolves is fine.
 	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
 		{
 			Name:           "org.codehaus.mojo:exec-maven-plugin",
 			Version:        "3.5.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			Name:           "org.ow2.asm:asm-util",
+			Version:        "9.7.1",
 			PackageManager: models.Maven,
 			Ecosystem:      models.EcosystemMaven,
 			DepGroups:      []string{"build"},

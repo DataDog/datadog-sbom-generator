@@ -189,6 +189,11 @@ type mavenCoordinates struct {
 	namespaceAt      *models.FilePosition
 	nameAt           models.FilePosition
 	versionAt        models.FilePosition
+	// unresolvedName and unresolvedVersion are true when the groupId or artifactId, or the version, references a
+	// property that can't be found: resolvePropertiesValue erases such a reference, so the resolved value can't be
+	// trusted even when it looks exact.
+	unresolvedName    bool
+	unresolvedVersion bool
 }
 
 func (c mavenCoordinates) name() string {
@@ -211,6 +216,37 @@ func (c mavenCoordinates) hasPlaceholder() bool {
 	return false
 }
 
+// hasUnresolvedProperty reports whether value references, directly or through other properties, a property that
+// resolvePropertiesValue can't find, and so replaces with an empty string.
+func hasUnresolvedProperty(lockfile MavenLockFile, value string, depth int) bool {
+	if depth > maxPropertyDepth {
+		return true
+	}
+	projectProperties := buildProjectProperties(lockfile)
+	for _, match := range cachedregexp.MustCompile(`\${([^}]+)}`).FindAllStringSubmatch(value, -1) {
+		propName := match[1]
+		if strings.HasPrefix(propName, "pom.") {
+			propName = "project" + strings.TrimPrefix(propName, "pom")
+		}
+		if strings.HasPrefix(propName, "project.") {
+			if _, ok := projectProperties[propName]; !ok {
+				return true
+			}
+
+			continue
+		}
+		property, ok := lockfile.Properties.m[propName]
+		if !ok || hasUnresolvedProperty(lockfile, property.Property.Value, depth+1) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// maxPropertyDepth bounds how deep hasUnresolvedProperty follows properties that use other properties.
+const maxPropertyDepth = 20
+
 func (mld MavenLockDependency) resolveCoordinates(lockfile MavenLockFile, context extractor.ScanContext) mavenCoordinates {
 	groupID, groupIDPosition := mld.ResolveGroupID(lockfile, context)
 	artifactID, artifactPosition := mld.ResolveArtifactID(lockfile, context)
@@ -232,13 +268,15 @@ func (mld MavenLockDependency) resolveCoordinates(lockfile MavenLockFile, contex
 	}
 
 	coordinates := mavenCoordinates{
-		groupID:          groupID,
-		artifactID:       artifactID,
-		version:          version,
-		isDynamicVersion: strings.Contains(requirement, ",") || isVersionPlaceholder(requirement),
-		block:            models.FilePosition{Line: mld.Line, Column: mld.Column, Filename: mld.SourceFile},
-		nameAt:           artifactPosition,
-		versionAt:        versionPosition,
+		groupID:           groupID,
+		artifactID:        artifactID,
+		version:           version,
+		isDynamicVersion:  strings.Contains(requirement, ",") || isVersionPlaceholder(requirement),
+		block:             models.FilePosition{Line: mld.Line, Column: mld.Column, Filename: mld.SourceFile},
+		nameAt:            artifactPosition,
+		versionAt:         versionPosition,
+		unresolvedName:    hasUnresolvedProperty(lockfile, mld.GroupID.Value, 0) || hasUnresolvedProperty(lockfile, mld.ArtifactID.Value, 0),
+		unresolvedVersion: hasUnresolvedProperty(lockfile, mld.Version.Value, 0),
 	}
 
 	// Skip namespace location when groupId is inherited via ${project.*} or ${pom.*}
@@ -754,7 +792,7 @@ func (e MavenLockExtractor) buildPackages(lockfile MavenLockFile, context extrac
 	var result []extractor.PackageDetails
 	reported := map[string]bool{}
 	emit := func(dependency MavenLockDependency, coordinates mavenCoordinates) {
-		if !coordinates.isExact() || coordinates.hasPlaceholder() || reported[coordinates.name()+"@"+coordinates.version] {
+		if !coordinates.isExact() || coordinates.hasPlaceholder() || coordinates.unresolvedName || coordinates.unresolvedVersion || reported[coordinates.name()+"@"+coordinates.version] {
 			return
 		}
 		// The same library at the same version is reported once, at its first declaration.
@@ -787,6 +825,7 @@ func (e MavenLockExtractor) buildPackages(lockfile MavenLockFile, context extrac
 					coordinates.version = management.coordinates.version
 					coordinates.isDynamicVersion = management.coordinates.isDynamicVersion
 					coordinates.versionAt = management.coordinates.versionAt
+					coordinates.unresolvedVersion = management.coordinates.unresolvedVersion
 				}
 				// Managed dependencies only add the libraries the declarations don't list.
 				dependencies = dependencies.withMissing(management.dependencies)
@@ -883,6 +922,7 @@ func mergeBuildPlugins(plugins []MavenLockBuildPlugin, lockfile MavenLockFile, c
 			current.coordinates.version = previous.version
 			current.coordinates.isDynamicVersion = previous.isDynamicVersion
 			current.coordinates.versionAt = previous.versionAt
+			current.coordinates.unresolvedVersion = previous.unresolvedVersion
 		}
 		for _, dependency := range plugin.Dependencies {
 			current.dependencies.set(mergedPluginDependency{
