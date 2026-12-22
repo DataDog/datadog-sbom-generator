@@ -1,0 +1,4 @@
+# Versions shared with the base image.
+cryptography==45.0.7
+pyarrow==19.0.1
+ray==2.53.0
