@@ -9,7 +9,9 @@ import (
 )
 
 const (
-	maxEvalDepth = 64
+	// maxEvalDepth bounds recursive eval/resolveExpr/expandSeq call frames
+	// (each symbol indirection consumes roughly 2 frames).
+	maxEvalDepth = 128
 	maxListItems = 10000
 )
 
@@ -308,7 +310,8 @@ func (e *Evaluator) prepareBlock(ctx EvalContext, node *treesitter.Node, state *
 		if isErrorOrMissing(child) {
 			return EvalContext{}, nil, false
 		}
-		if child.Kind() == "val_definition" || child.Kind() == "var_definition" {
+		switch child.Kind() {
+		case "val_definition", "var_definition":
 			if !envCloned {
 				blockCtx.Env = cloneEnv(ctx.Env)
 				envCloned = true
@@ -316,8 +319,15 @@ func (e *Evaluator) prepareBlock(ctx EvalContext, node *treesitter.Node, state *
 			e.bindLocalVal(blockCtx, child, state)
 
 			continue
-		}
-		if child.Kind() == "import_declaration" {
+		case "function_definition", "def_definition", "object_definition", "class_definition", "trait_definition":
+			if !envCloned {
+				blockCtx.Env = cloneEnv(ctx.Env)
+				envCloned = true
+			}
+			shadowNamedDecl(blockCtx, child)
+
+			continue
+		case "import_declaration":
 			continue
 		}
 		lastExpr = child
@@ -330,10 +340,40 @@ func (e *Evaluator) prepareBlock(ctx EvalContext, node *treesitter.Node, state *
 	return blockCtx, lastExpr, true
 }
 
+func shadowNamedDecl(ctx EvalContext, node *treesitter.Node) {
+	nameNode := node.ChildByFieldName("name")
+	if isErrorOrMissing(nameNode) {
+		return
+	}
+	name := unquoteIdentifier(nameNode.Utf8Text(ctx.File.Source))
+	if name != "" && name != "_" {
+		ctx.Env[name] = Value{}
+	}
+}
+
 func (e *Evaluator) bindLocalVal(ctx EvalContext, node *treesitter.Node, state *evalState) {
 	pattern := unwrapParens(node.ChildByFieldName("pattern"))
+	if isErrorOrMissing(pattern) {
+		return
+	}
 	valueNode := node.ChildByFieldName("value")
-	if isErrorOrMissing(pattern) || isErrorOrMissing(valueNode) {
+	if isErrorOrMissing(valueNode) {
+		bindPatternUnresolved(ctx, pattern)
+
+		return
+	}
+
+	e.bindLocalPattern(ctx, pattern, valueNode, state)
+}
+
+func (e *Evaluator) bindLocalPattern(
+	ctx EvalContext,
+	pattern *treesitter.Node,
+	valueNode *treesitter.Node,
+	state *evalState,
+) {
+	pattern = unwrapParens(pattern)
+	if isErrorOrMissing(pattern) {
 		return
 	}
 
@@ -343,41 +383,58 @@ func (e *Evaluator) bindLocalVal(ctx EvalContext, node *treesitter.Node, state *
 		if name == "" || name == "_" {
 			return
 		}
-		if val := e.eval(ctx, valueNode, state); val.IsResolved() {
-			ctx.Env[name] = val
+		// Always bind the local name (even as ValueUnresolved) so a non-evaluable
+		// local initializer shadows any outer symbol instead of falling through to it.
+		ctx.Env[name] = e.eval(ctx, valueNode, state)
+	case "typed_pattern":
+		inner := pattern.ChildByFieldName("pattern")
+		if inner == nil && pattern.NamedChildCount() > 0 {
+			inner = pattern.NamedChild(0)
+		}
+		e.bindLocalPattern(ctx, inner, valueNode, state)
+	case "tuple_pattern":
+		unwrappedVal := unwrapParensOrSingleBlock(valueNode)
+		if unwrappedVal == nil || unwrappedVal.Kind() != "tuple_expression" {
+			bindPatternUnresolved(ctx, pattern)
+
+			return
+		}
+		pats := nonCommentNamedChildren(pattern)
+		vals := nonCommentNamedChildren(unwrappedVal)
+		if len(pats) != len(vals) {
+			bindPatternUnresolved(ctx, pattern)
+
+			return
+		}
+		for i := range pats {
+			e.bindLocalPattern(ctx, pats[i], vals[i], state)
+		}
+	default:
+		bindPatternUnresolved(ctx, pattern)
+	}
+}
+
+func bindPatternUnresolved(ctx EvalContext, pattern *treesitter.Node) {
+	pattern = unwrapParens(pattern)
+	if isErrorOrMissing(pattern) {
+		return
+	}
+
+	switch pattern.Kind() {
+	case "identifier":
+		name := unquoteIdentifier(pattern.Utf8Text(ctx.File.Source))
+		if name != "" && name != "_" {
+			ctx.Env[name] = Value{}
 		}
 	case "typed_pattern":
 		inner := pattern.ChildByFieldName("pattern")
 		if inner == nil && pattern.NamedChildCount() > 0 {
 			inner = pattern.NamedChild(0)
 		}
-		inner = unwrapParens(inner)
-		if inner != nil && inner.Kind() == "identifier" {
-			name := unquoteIdentifier(inner.Utf8Text(ctx.File.Source))
-			if val := e.eval(ctx, valueNode, state); val.IsResolved() {
-				ctx.Env[name] = val
-			}
-		}
+		bindPatternUnresolved(ctx, inner)
 	case "tuple_pattern":
-		unwrappedVal := unwrapParensOrSingleBlock(valueNode)
-		if unwrappedVal == nil || unwrappedVal.Kind() != "tuple_expression" {
-			return
-		}
-		pats := nonCommentNamedChildren(pattern)
-		vals := nonCommentNamedChildren(unwrappedVal)
-		if len(pats) != len(vals) {
-			return
-		}
-		for i := range pats {
-			p := unwrapParens(pats[i])
-			if p != nil && p.Kind() == "identifier" {
-				name := unquoteIdentifier(p.Utf8Text(ctx.File.Source))
-				if name != "" && name != "_" {
-					if val := e.eval(ctx, vals[i], state); val.IsResolved() {
-						ctx.Env[name] = val
-					}
-				}
-			}
+		for _, p := range nonCommentNamedChildren(pattern) {
+			bindPatternUnresolved(ctx, p)
 		}
 	}
 }
@@ -746,8 +803,10 @@ func (e *Evaluator) evalCallExpression(ctx EvalContext, node *treesitter.Node, s
 	// 4. User-defined def calls (including qualified Obj.helper(...) and curried calls).
 	if e.table != nil {
 		if parts, ok := extractFieldPath(baseFn, ctx.File.Source); ok {
-			if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef {
-				return e.evalSymbol(sym, args, ctx, state)
+			if _, shadowed := ctx.Env[parts[0]]; !shadowed {
+				if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef {
+					return e.evalSymbol(sym, args, ctx, state)
+				}
 			}
 		}
 	}
@@ -831,25 +890,27 @@ func (e *Evaluator) applyMapper(
 	// 4. Function / def reference: .map(helper) or .map(Obj.helper).
 	if e.table != nil {
 		if parts, ok := extractFieldPath(mapper, ctx.File.Source); ok {
-			if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef && len(sym.Params) >= 1 {
-				if state.active[sym.ID] {
-					return nil, "", false
-				}
-				out := make([]BoundExpr, 0, len(elems))
-				for _, elem := range elems {
-					env, ok := e.bindDefSingleValue(sym, elem, state)
-					if !ok {
+			if _, shadowed := ctx.Env[parts[0]]; !shadowed {
+				if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef && len(sym.Params) >= 1 {
+					if state.active[sym.ID] {
 						return nil, "", false
 					}
-					out = append(out, BoundExpr{
-						File:  sym.File,
-						Node:  sym.ExprNode,
-						Scope: sym.Scope,
-						Env:   env,
-					})
-				}
+					out := make([]BoundExpr, 0, len(elems))
+					for _, elem := range elems {
+						env, ok := e.bindDefSingleValue(sym, elem, state)
+						if !ok {
+							return nil, "", false
+						}
+						out = append(out, BoundExpr{
+							File:  sym.File,
+							Node:  sym.ExprNode,
+							Scope: sym.Scope,
+							Env:   env,
+						})
+					}
 
-				return out, sym.ID, true
+					return out, sym.ID, true
+				}
 			}
 		}
 	}
@@ -975,12 +1036,15 @@ func (e *Evaluator) selectGetOrElseBranch(
 		}
 	}
 
-	// headOption.getOrElse(default) on an empty resolved list.
+	// headOption.getOrElse(default) on a resolved sequence (both non-empty and empty).
 	if rNode.Kind() == "field_expression" {
 		f := rNode.ChildByFieldName("field")
 		if f != nil && unquoteIdentifier(f.Utf8Text(src)) == "headOption" {
-			listVal := e.eval(rCtx, rNode.ChildByFieldName("value"), state)
-			if listVal.Kind == ValueList && len(listVal.List) == 0 {
+			if items, ok := e.expandSeq(rCtx, rNode.ChildByFieldName("value"), state); ok {
+				if len(items) > 0 {
+					return items[0], true
+				}
+
 				return defaultBranch, true
 			}
 		}
@@ -995,25 +1059,6 @@ func (e *Evaluator) evalGetOrElse(
 	args []*treesitter.Node,
 	state *evalState,
 ) Value {
-	// Handle non-empty list.headOption.getOrElse(default) directly.
-	if resolvedRecv, ok := e.resolveExpr(ctx, recv, state); ok && len(args) == 1 {
-		rNode := unwrapParens(resolvedRecv.Node)
-		rCtx := resolvedRecv.Context()
-		if rNode != nil && rNode.Kind() == "field_expression" {
-			f := rNode.ChildByFieldName("field")
-			if f != nil && unquoteIdentifier(f.Utf8Text(rCtx.File.Source)) == "headOption" {
-				listVal := e.eval(rCtx, rNode.ChildByFieldName("value"), state)
-				if listVal.Kind == ValueList {
-					if len(listVal.List) > 0 {
-						return listVal.List[0]
-					}
-
-					return e.eval(ctx, args[0], state)
-				}
-			}
-		}
-	}
-
 	branch, ok := e.selectGetOrElseBranch(ctx, recv, args, state)
 	if !ok {
 		return Value{}
@@ -1093,8 +1138,10 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 		}
 		if e.table != nil {
 			if parts, ok := extractFieldPath(baseFn, ctx.File.Source); ok {
-				if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef {
-					return e.resolveSymbolExpr(sym, args, ctx, state)
+				if _, shadowed := ctx.Env[parts[0]]; !shadowed {
+					if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef {
+						return e.resolveSymbolExpr(sym, args, ctx, state)
+					}
 				}
 			}
 		}

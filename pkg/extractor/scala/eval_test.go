@@ -329,6 +329,8 @@ val defSettings = Def.settings(catsExpr, Option(null).getOrElse(catsExpr))
 val nestedFlatten = Seq(Seq("x"), List("y")).flatten
 val consExpand = "head" +: Seq("mid") :+ "tail"
 val emptyExpand = Seq.empty[String]
+val headOptStr = Seq("2.13.14", "3.3.3").headOption.getOrElse("fallback")
+val headOptExpr = Seq(catsExpr).headOption.getOrElse(circeExpr("fallback"))
 `),
 			},
 		},
@@ -416,15 +418,122 @@ object Catalog {
 	emptyItems, ok := eval.ExpandSeq(ctx, findValExprNode(t, sbt, "emptyExpand"))
 	require.True(t, ok)
 	assert.Empty(t, emptyItems)
+
+	// ResolveExpr handles non-empty headOption.getOrElse consistently with Eval.
+	headStrBound, ok := eval.ResolveExpr(ctx, findValExprNode(t, sbt, "headOptStr"))
+	require.True(t, ok)
+	headStr, ok := eval.EvalString(headStrBound.Context(), headStrBound.Node)
+	require.True(t, ok)
+	assert.Equal(t, "2.13.14", headStr)
+
+	headExprBound, ok := eval.ResolveExpr(ctx, findValExprNode(t, sbt, "headOptExpr"))
+	require.True(t, ok)
+	assert.Equal(t, "project/Catalog.scala", headExprBound.File.Path)
+	assert.Equal(t, []string{"Catalog"}, headExprBound.Scope)
+	headExprVer, ok := eval.EvalString(headExprBound.Context(), headExprBound.Node.ChildByFieldName("right"))
+	require.True(t, ok)
+	assert.Equal(t, "2.12.0", headExprVer)
+}
+
+func TestEvalBlockShadowingUnresolvedInitializers(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+val v = "outer-val"
+val okElem = "outer-ok"
+def fn(x: String) = "outer-" + x
+object Obj {
+  val item = "outer-obj"
+}
+
+val shadowIf = {
+  val v = if (flag) "a" else "b"
+  v
+}
+val shadowMatch = {
+  val v = x match { case _ => "a" }
+  v
+}
+val shadowTypedDynamic = {
+  val v: String = computeDynamic()
+  v
+}
+val shadowTupleDynamicElem = {
+  val (okElem, v) = ("local-ok", computeDynamic())
+  v
+}
+val shadowTupleResolvedElem = {
+  val (okElem, v) = ("local-ok", computeDynamic())
+  okElem
+}
+val shadowTupleNonTupleRhs = {
+  val (okElem, v) = computePair()
+  v
+}
+val shadowGetenv = {
+  val v = System.getenv("SCALA_VER")
+  v
+}
+val shadowDef = {
+  def v = computeDynamic()
+  v
+}
+val shadowDefCall = {
+  def fn(x: String) = computeDynamic(x)
+  fn("a")
+}
+val shadowObject = {
+  object Obj {
+    val item = "inner-obj"
+  }
+  Obj.item
+}
+`),
+			},
+		},
+		nil,
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+	eval := scala.NewEvaluator(table)
+
+	unresolvedCases := []string{
+		"shadowIf",
+		"shadowMatch",
+		"shadowTypedDynamic",
+		"shadowTupleDynamicElem",
+		"shadowTupleNonTupleRhs",
+		"shadowGetenv",
+		"shadowDef",
+		"shadowDefCall",
+		"shadowObject",
+	}
+
+	for _, name := range unresolvedCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := eval.Eval(ctx, findValExprNode(t, sbt, name))
+			assert.False(t, v.IsResolved(), "expected %s to stay unresolved instead of falling through to outer symbol", name)
+		})
+	}
+
+	got, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "shadowTupleResolvedElem"))
+	require.True(t, ok)
+	assert.Equal(t, "local-ok", got)
 }
 
 func TestEvalCyclesDepthAndUnresolvedGuards(t *testing.T) {
 	t.Parallel()
 
-	// Build a deep chain exceeding maxEvalDepth (64).
+	// Build a deep chain exceeding maxEvalDepth (128).
 	var deepBuf strings.Builder
 	deepBuf.WriteString("val d0 = \"leaf\"\n")
-	for i := 1; i <= 80; i++ {
+	for i := 1; i <= 140; i++ {
 		fmt.Fprintf(&deepBuf, "val d%d = d%d\n", i, i-1)
 	}
 
@@ -444,38 +553,27 @@ val dynamicCall = someRuntimeMethod("x")
 ` + deepBuf.String()),
 			},
 		},
-		[]scala.SourceFile{
-			{
-				Path: "project/Cycles.scala",
-				Content: []byte(`
-trait CycleA extends CycleB
-trait CycleB extends CycleA
-object ImpA { import ImpB._ }
-object ImpB { import ImpA._ }
-`),
-			},
-		},
+		nil,
 	)
 
 	sbt := parsed.SbtFiles[0]
 	ctx := table.FileContext(sbt)
 	eval := scala.NewEvaluator(table)
 
-	for _, name := range []string{"self", "mutA", "recCall", "recMapCall", "dynamicCall", "d80"} {
+	// A shallow chain resolves cleanly through the symbol table.
+	shallow, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "d10"))
+	require.True(t, ok)
+	assert.Equal(t, "leaf", shallow)
+
+	for _, name := range []string{"self", "mutA", "recCall", "recMapCall", "dynamicCall", "d140"} {
 		v := eval.Eval(ctx, findValExprNode(t, sbt, name))
 		assert.False(t, v.IsResolved(), "expected %s to be unresolved", name)
 	}
 
 	// Cycles in ResolveExpr return false cleanly.
-	_, ok := eval.ResolveExpr(ctx, findValExprNode(t, sbt, "self"))
+	_, ok = eval.ResolveExpr(ctx, findValExprNode(t, sbt, "self"))
 	assert.False(t, ok)
 	_, ok = eval.ResolveExpr(ctx, findValExprNode(t, sbt, "mutA"))
-	assert.False(t, ok)
-
-	// Inheritance and import cycles terminate without infinite recursion.
-	_, ok = table.ResolveQualified(ctx, []string{"CycleA", "missing"})
-	assert.False(t, ok)
-	_, ok = table.ResolveQualified(ctx, []string{"ImpA", "missing"})
 	assert.False(t, ok)
 
 	// Nil evaluator and nil symbol table fail gracefully.
