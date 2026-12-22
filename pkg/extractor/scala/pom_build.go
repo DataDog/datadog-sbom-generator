@@ -180,25 +180,6 @@ func isAddSbtPluginCall(node *treesitter.Node, kind string, src []byte) bool {
 	return fnText == addSbtPluginFunc || strings.HasSuffix(fnText, "."+addSbtPluginFunc)
 }
 
-func unwrapParens(node *treesitter.Node) *treesitter.Node {
-	for node != nil && node.Kind() == "parenthesized_expression" && node.NamedChildCount() == 1 {
-		node = node.NamedChild(0)
-	}
-
-	return node
-}
-
-func unquoteScalaString(raw string) string {
-	if strings.HasPrefix(raw, `"""`) && strings.HasSuffix(raw, `"""`) && len(raw) >= 6 {
-		return raw[3 : len(raw)-3]
-	}
-	if strings.HasPrefix(raw, `"`) && strings.HasSuffix(raw, `"`) && len(raw) >= 2 {
-		return raw[1 : len(raw)-1]
-	}
-
-	return raw
-}
-
 func collectFilesBySuffix(dir string, suffix string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
