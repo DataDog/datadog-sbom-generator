@@ -84,6 +84,10 @@ This tool also supports enriching lockfile-derived package information from the 
 - Skips unsupported direct references, arbitrary equality (`===`), and unversioned dependencies.
 - All packages are marked as direct dependencies requiring transitive enrichment.
 
+#### uv.lock
+
+- Supports uv workspaces: a dependency is located in the `pyproject.toml` of each workspace member that declares it, root included. Workspace members are not reported as packages.
+
 ### Java
 
 #### Maven

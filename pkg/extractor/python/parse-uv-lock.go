@@ -2,10 +2,12 @@ package python
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-sbom-generator/internal/utility/fileposition"
@@ -102,10 +104,18 @@ func (e UvLockExtractor) Extract(f extractor.DepFile, context extractor.ScanCont
 			}
 		}
 
+		rootDeclarations := declaredDependencies(rootPackage)
+		members := workspaceMembers(parsedLockfile)
+		atRuntime := runtimeDependencies(parsedLockfile, rootPackage, members)
+
 		for i, lockPackage := range parsedLockfile.Packages {
 			// Skip root package because root files describe what it depends on, but isn't itself a dependency
 			// https://docs.astral.sh/uv/concepts/projects/layout/
 			if isRoot(lockPackage) {
+				continue
+			}
+			// Other workspace members are part of the project too, not dependencies
+			if slices.ContainsFunc(members, func(member uvWorkspaceMember) bool { return member.pkg == lockPackage }) {
 				continue
 			}
 
@@ -129,17 +139,159 @@ func (e UvLockExtractor) Extract(f extractor.DepFile, context extractor.ScanCont
 				Ecosystem:      models.EcosystemPyPI,
 				IsDirect:       isDirect || isDevDependency,
 				BlockLocation:  blockLocation,
+				LocationRole:   models.LocationRoleLockfile,
 			}
 
 			if len(depGroups) > 0 {
 				pkgDetails.DepGroups = depGroups
 			}
 
-			packages = append(packages, pkgDetails)
+			memberPackages := membersDeclaring(members, pkgDetails)
+			// A package that only workspace members declare is reported once per member that
+			// declares it, like it is for the root otherwise. It stays in uv.lock too when the
+			// members only declare it as a dev dependency while the workspace needs it at runtime,
+			// so that it isn't reported as a dev dependency only.
+			declaredByRoot, _ := rootDeclarations.declare(lockPackage.Name, lockPackage.Version)
+			declaredForRuntime := slices.ContainsFunc(memberPackages, func(pkg extractor.PackageDetails) bool { return len(pkg.DepGroups) == 0 })
+			if declaredByRoot || len(memberPackages) == 0 || (atRuntime[lockPackage] && !declaredForRuntime) {
+				packages = append(packages, pkgDetails)
+			}
+			packages = append(packages, memberPackages...)
 		}
 	}
 
 	return packages, nil
+}
+
+// uvWorkspaceMember is a workspace member other than the root, with the dependencies it declares.
+type uvWorkspaceMember struct {
+	pkg          *UvLockPackage
+	path         string
+	declarations uvDeclarations
+}
+
+// workspaceMembers returns the workspace members of the lockfile other than the root, sorted by
+// path. A member is listed in [manifest] members and its source is its directory.
+func workspaceMembers(lockfile *UvLockFile) []uvWorkspaceMember {
+	members := make([]uvWorkspaceMember, 0, len(lockfile.Manifest.Members))
+	for _, pkg := range lockfile.Packages {
+		if isRoot(pkg) || !slices.Contains(lockfile.Manifest.Members, pkg.Name) {
+			continue
+		}
+
+		path := cmp.Or(pkg.Source.Editable, pkg.Source.Virtual)
+		if path == "" {
+			continue
+		}
+
+		members = append(members, uvWorkspaceMember{pkg: pkg, path: filepath.FromSlash(path), declarations: declaredDependencies(pkg)})
+	}
+
+	slices.SortFunc(members, func(a, b uvWorkspaceMember) int { return strings.Compare(a.path, b.path) })
+
+	return members
+}
+
+// uvDeclaration is a dependency a workspace package declares: on one version when the lockfile
+// resolves several, and whether it is only a dev dependency.
+type uvDeclaration struct {
+	version string
+	devOnly bool
+}
+
+// uvDeclarations are the dependencies a workspace package declares, by name.
+type uvDeclarations map[string][]uvDeclaration
+
+// declaredDependencies returns the dependencies pkg declares.
+func declaredDependencies(pkg *UvLockPackage) uvDeclarations {
+	declarations := uvDeclarations{}
+	add := func(deps []uvDependency, devOnly bool) {
+		for _, dep := range deps {
+			declarations[dep.Name] = append(declarations[dep.Name], uvDeclaration{version: dep.Version, devOnly: devOnly})
+		}
+	}
+	add(pkg.Dependencies, false)
+	for _, deps := range pkg.OptionalDependencies {
+		add(deps, false)
+	}
+	for _, deps := range pkg.DevDependencies {
+		add(deps, true)
+	}
+
+	return declarations
+}
+
+// declare tells whether the declarations include name at version, and whether only as a dev
+// dependency. A declaration without a version is on the only version the lockfile resolves.
+func (declarations uvDeclarations) declare(name string, version string) (declared bool, devOnly bool) {
+	devOnly = true
+	for _, declaration := range declarations[name] {
+		if declaration.version != "" && declaration.version != version {
+			continue
+		}
+		declared = true
+		devOnly = devOnly && declaration.devOnly
+	}
+
+	return declared, declared && devOnly
+}
+
+// runtimeDependencies returns the packages that the runtime and optional dependencies of the
+// root and the workspace members need, directly or transitively.
+func runtimeDependencies(lockfile *UvLockFile, root *UvLockPackage, members []uvWorkspaceMember) map[*UvLockPackage]bool {
+	byName := map[string][]*UvLockPackage{}
+	for _, pkg := range lockfile.Packages {
+		byName[pkg.Name] = append(byName[pkg.Name], pkg)
+	}
+
+	needed := map[*UvLockPackage]bool{}
+	var need func(pkg *UvLockPackage)
+	need = func(pkg *UvLockPackage) {
+		deps := slices.Clone(pkg.Dependencies)
+		for _, optional := range pkg.OptionalDependencies {
+			deps = append(deps, optional...)
+		}
+		for _, dep := range deps {
+			for _, candidate := range byName[dep.Name] {
+				if needed[candidate] || (dep.Version != "" && candidate.Version != dep.Version) {
+					continue
+				}
+				needed[candidate] = true
+				need(candidate)
+			}
+		}
+	}
+
+	need(root)
+	for _, member := range members {
+		need(member.pkg)
+	}
+
+	return needed
+}
+
+// membersDeclaring returns a copy of pkg for each workspace member that declares it. Its name
+// location holds the member's directory, for the pyproject.toml matcher to match it against
+// that member's pyproject.toml.
+func membersDeclaring(members []uvWorkspaceMember, pkg extractor.PackageDetails) []extractor.PackageDetails {
+	packages := make([]extractor.PackageDetails, 0, len(members))
+	for _, member := range members {
+		declared, devOnly := member.declarations.declare(pkg.Name, pkg.Version)
+		if !declared {
+			continue
+		}
+
+		memberPackage := pkg
+		memberPackage.IsDirect = true
+		memberPackage.DepGroups = nil
+		if devOnly {
+			memberPackage.DepGroups = []string{"dev"}
+		}
+		memberPackage.NameLocation = &models.FilePosition{Filename: member.path}
+		packages = append(packages, memberPackage)
+	}
+
+	return packages
 }
 
 var UvExtractor = UvLockExtractor{
