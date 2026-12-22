@@ -110,10 +110,12 @@ func newResolveState() *resolveState {
 
 // SymbolTable is a shared cross-file symbol table for a single sbt BuildRoot.
 type SymbolTable struct {
-	RootScope   *ScopeNode
-	FileScopes  map[*ParsedFile]*ScopeNode
-	AutoImports []*ScopeNode
-	SbtFiles    []*ParsedFile
+	RootScope      *ScopeNode
+	FileScopes     map[*ParsedFile]*ScopeNode
+	AutoImports    []*ScopeNode
+	SbtFiles       []*ParsedFile
+	Subprojects    []*Subproject
+	settingEntries []settingEntry
 }
 
 var knownSettingKeys = map[string]struct{}{
@@ -161,6 +163,8 @@ func BuildSymbolTable(parsed *ParsedBuildRoot) *SymbolTable {
 	for _, pf := range parsed.SbtFiles {
 		table.indexFile(pf)
 	}
+
+	table.indexProjectsAndSettings()
 
 	return table
 }

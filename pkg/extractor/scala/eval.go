@@ -120,8 +120,13 @@ type Evaluator struct {
 }
 
 type evalState struct {
-	active map[string]bool
-	depth  int
+	active                map[string]bool
+	depth                 int
+	currentScope          SettingScope
+	currentProject        string
+	assignments           []SettingAssignment
+	assignmentsCollected  bool
+	collectingAssignments bool
 }
 
 func newEvalState() *evalState {
@@ -628,7 +633,11 @@ func (e *Evaluator) evalFieldExpression(ctx EvalContext, node *treesitter.Node, 
 
 	// Handle .value unwrapping (Def.setting / sbt setting .value).
 	if field == "value" {
-		return e.eval(ctx, recv, state)
+		if v := e.eval(ctx, recv, state); v.IsResolved() {
+			return v
+		}
+
+		return e.evalSettingKeyValue(ctx, recv, state)
 	}
 
 	// Zero-arg postfix methods on resolved values.
@@ -783,8 +792,17 @@ func (e *Evaluator) evalCallExpression(ctx EvalContext, node *treesitter.Node, s
 		}
 		out := make([]Value, 0, len(args))
 		for _, arg := range args {
+			if inner, isVararg := unwrapVararg(arg); isVararg {
+				v := e.eval(ctx, inner, state)
+				if v.Kind != ValueList || len(out)+len(v.List) > maxListItems {
+					return Value{}
+				}
+				out = append(out, v.List...)
+
+				continue
+			}
 			v := e.eval(ctx, arg, state)
-			if !v.IsResolved() {
+			if !v.IsResolved() || len(out)+1 > maxListItems {
 				return Value{}
 			}
 			out = append(out, v)
@@ -1332,8 +1350,17 @@ func (e *Evaluator) expandCallSeq(ctx EvalContext, node *treesitter.Node, state 
 		}
 		out := make([]BoundExpr, 0, len(args))
 		for _, arg := range args {
+			if inner, isVararg := unwrapVararg(arg); isVararg {
+				items, ok := e.expandSeq(ctx, inner, state)
+				if !ok || len(out)+len(items) > maxListItems {
+					return nil, false
+				}
+				out = append(out, items...)
+
+				continue
+			}
 			item, ok := e.resolveExpr(ctx, arg, state)
-			if !ok {
+			if !ok || len(out)+1 > maxListItems {
 				return nil, false
 			}
 			out = append(out, item)
