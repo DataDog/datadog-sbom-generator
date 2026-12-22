@@ -68,7 +68,7 @@ func contentHasPomBuild(content []byte, checkPluginArtifact bool) bool {
 	return nodeContainsPomBuild(tree.RootNode(), content, checkPluginArtifact, false)
 }
 
-func nodeContainsPomBuild(node *treesitter.Node, src []byte, checkPluginArtifact bool, inPluginRef bool) bool {
+func nodeContainsPomBuild(node *treesitter.Node, src []byte, checkPluginArtifact bool, inAddSbtPlugin bool) bool {
 	if node == nil {
 		return false
 	}
@@ -84,19 +84,20 @@ func nodeContainsPomBuild(node *treesitter.Node, src []byte, checkPluginArtifact
 		if text == pomBuildIdentifier {
 			return true
 		}
+	case "infix_expression":
+		if checkPluginArtifact && isSbtPomReaderModuleID(node, src) {
+			return true
+		}
 	case "string", "interpolated_string":
-		if checkPluginArtifact && inPluginRef && unquoteScalaString(node.Utf8Text(src)) == sbtPomReaderArtifact {
+		if checkPluginArtifact && inAddSbtPlugin && unquoteScalaString(node.Utf8Text(src)) == sbtPomReaderArtifact {
 			return true
 		}
 	}
 
-	childInPluginRef := inPluginRef
-	if checkPluginArtifact && !childInPluginRef {
-		childInPluginRef = isPluginRefNode(node, kind, src)
-	}
+	childInAddSbtPlugin := inAddSbtPlugin || (checkPluginArtifact && isAddSbtPluginCall(node, kind, src))
 
 	for i := range node.ChildCount() {
-		if nodeContainsPomBuild(node.Child(i), src, checkPluginArtifact, childInPluginRef) {
+		if nodeContainsPomBuild(node.Child(i), src, checkPluginArtifact, childInAddSbtPlugin) {
 			return true
 		}
 	}
@@ -104,27 +105,87 @@ func nodeContainsPomBuild(node *treesitter.Node, src []byte, checkPluginArtifact
 	return false
 }
 
-func isPluginRefNode(node *treesitter.Node, kind string, src []byte) bool {
-	switch kind {
-	case "infix_expression":
-		op := node.ChildByFieldName("operator")
-		if op == nil {
-			return false
-		}
-		opText := op.Utf8Text(src)
+// isSbtPomReaderModuleID reports whether node is a 3-part sbt ModuleID coordinate
+// of the form (<org> % "sbt-pom-reader") % <version> (with % or %% operators).
+func isSbtPomReaderModuleID(node *treesitter.Node, src []byte) bool {
+	if !isModuleIDOperator(node.ChildByFieldName("operator"), src) || node.ChildByFieldName("right") == nil {
+		return false
+	}
 
-		return opText == "%" || opText == "%%"
-	case "call_expression":
-		fn := node.ChildByFieldName("function")
-		if fn == nil {
-			return false
-		}
-		fnText := fn.Utf8Text(src)
+	inner := unwrapParens(node.ChildByFieldName("left"))
+	if inner == nil || inner.Kind() != "infix_expression" {
+		return false
+	}
+	if !isModuleIDOperator(inner.ChildByFieldName("operator"), src) {
+		return false
+	}
 
-		return fnText == addSbtPluginFunc || strings.HasSuffix(fnText, "."+addSbtPluginFunc)
+	return isModuleOrgExpr(inner.ChildByFieldName("left")) && isArtifactString(inner.ChildByFieldName("right"), src)
+}
+
+func isModuleIDOperator(node *treesitter.Node, src []byte) bool {
+	if node == nil {
+		return false
+	}
+	op := node.Utf8Text(src)
+
+	return op == "%" || op == "%%"
+}
+
+func isModuleOrgExpr(node *treesitter.Node) bool {
+	node = unwrapParens(node)
+	if node == nil {
+		return false
+	}
+
+	switch node.Kind() {
+	case "string", "interpolated_string_expression", "identifier", "field_expression":
+		return true
 	}
 
 	return false
+}
+
+func isArtifactString(node *treesitter.Node, src []byte) bool {
+	node = unwrapParens(node)
+	if node == nil {
+		return false
+	}
+
+	switch node.Kind() {
+	case "string":
+		return unquoteScalaString(node.Utf8Text(src)) == sbtPomReaderArtifact
+	case "interpolated_string_expression":
+		for i := range node.ChildCount() {
+			child := node.Child(i)
+			if child != nil && child.Kind() == "interpolated_string" {
+				return unquoteScalaString(child.Utf8Text(src)) == sbtPomReaderArtifact
+			}
+		}
+	}
+
+	return false
+}
+
+func isAddSbtPluginCall(node *treesitter.Node, kind string, src []byte) bool {
+	if kind != "call_expression" {
+		return false
+	}
+	fn := node.ChildByFieldName("function")
+	if fn == nil {
+		return false
+	}
+	fnText := fn.Utf8Text(src)
+
+	return fnText == addSbtPluginFunc || strings.HasSuffix(fnText, "."+addSbtPluginFunc)
+}
+
+func unwrapParens(node *treesitter.Node) *treesitter.Node {
+	for node != nil && node.Kind() == "parenthesized_expression" && node.NamedChildCount() == 1 {
+		node = node.NamedChild(0)
+	}
+
+	return node
 }
 
 func unquoteScalaString(raw string) string {

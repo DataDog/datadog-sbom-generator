@@ -287,6 +287,13 @@ func TestIsPomBuild(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "unrelated % infix expression in project/*.scala is ignored",
+			files: map[string]string{
+				"project/Build.scala": "object Build { val x = new Modded % \"sbt-pom-reader\"\n val y = new Modded % \"sbt-pom-reader\" % \"1.0\"\n val z = \"org\" % \"sbt-pom-reader\" }\n",
+			},
+			want: false,
+		},
+		{
 			name: "unrelated identifier containing PomBuild substring is ignored",
 			files: map[string]string{
 				"project/Build.scala": "object MyPomBuilder { val label = \"PomBuild\" }\n",
