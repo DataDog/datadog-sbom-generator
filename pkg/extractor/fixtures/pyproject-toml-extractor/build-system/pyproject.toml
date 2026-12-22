@@ -1,0 +1,15 @@
+[project]
+name = "my-app"
+version = "1.0.0"
+dependencies = [
+    "setuptools>=84,<90",
+]
+
+[build-system]
+requires = [
+    "setuptools>=84",
+    "Cython==3.1.2",
+    "setuptools-rust>=1.13,<2",
+    "wheel",
+]
+build-backend = "setuptools.build_meta"

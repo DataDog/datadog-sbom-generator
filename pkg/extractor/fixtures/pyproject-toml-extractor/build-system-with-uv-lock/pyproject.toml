@@ -1,0 +1,10 @@
+[project]
+name = "my-app"
+version = "1.0.0"
+dependencies = [
+    "requests==2.28.0",
+]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"

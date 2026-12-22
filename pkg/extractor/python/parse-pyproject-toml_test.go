@@ -267,6 +267,97 @@ func TestParsePyProjectTOML_SuppressedByPoetryLock(t *testing.T) {
 }
 
 // ============================================================================
+// [build-system] requires
+// ============================================================================
+
+func expectBlockLines(t *testing.T, packages []extractor.PackageDetails, lines map[string]int) {
+	t.Helper()
+	for _, pkg := range packages {
+		key := pkg.Name + "@" + pkg.Version + pkg.VersionRange
+		want, ok := lines[key]
+		if !ok {
+			t.Errorf("unexpected package %s", key)
+			continue
+		}
+		if pkg.BlockLocation.Line.Start != want || pkg.NameLocation == nil || pkg.NameLocation.Line.Start != want {
+			t.Errorf("%s: expected block and name on line %d, got block %+v name %+v", key, want, pkg.BlockLocation.Line, pkg.NameLocation)
+		}
+	}
+}
+
+func TestParsePyProjectTOML_BuildSystemRequires(t *testing.T) {
+	t.Parallel()
+
+	path := fixturePath(t, "../fixtures/pyproject-toml-extractor/build-system/pyproject.toml")
+	packages, err := python.ParsePyProjectTOML(path)
+
+	expectNilErr(t, err)
+	// "wheel" has no version and is skipped. setuptools>=84 is skipped too: setuptools is a project dependency with
+	// another range, and both ranges would collapse to the same unversioned PURL.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{Name: "setuptools", VersionRange: ">=84,<90", PackageManager: models.Unknown, Ecosystem: models.EcosystemPyPI, IsDirect: true, RequiresTransitiveEnrichment: true, DepGroups: []string{"prod"}, LocationRole: models.LocationRoleManifest},
+		{Name: "cython", Version: "3.1.2", PackageManager: models.Unknown, Ecosystem: models.EcosystemPyPI, IsDirect: true, RequiresTransitiveEnrichment: true, DepGroups: []string{"build"}, LocationRole: models.LocationRoleManifest},
+		{Name: "setuptools-rust", VersionRange: ">=1.13,<2", PackageManager: models.Unknown, Ecosystem: models.EcosystemPyPI, IsDirect: true, RequiresTransitiveEnrichment: true, DepGroups: []string{"build"}, LocationRole: models.LocationRoleManifest},
+	})
+	expectBlockLines(t, packages, map[string]int{
+		"setuptools@>=84,<90":       5,
+		"cython@3.1.2":              11,
+		"setuptools-rust@>=1.13,<2": 12,
+	})
+	for _, pkg := range packages {
+		if isDev := models.EcosystemPyPI.IsDevGroup(pkg.DepGroups); isDev != (pkg.DepGroups[0] == "build") {
+			t.Errorf("%s with groups %v: got dev %v", pkg.Name, pkg.DepGroups, isDev)
+		}
+	}
+}
+
+func TestParsePyProjectTOML_BuildSystemRequiresWithMarkers(t *testing.T) {
+	t.Parallel()
+
+	path := fixturePath(t, "../fixtures/pyproject-toml-extractor/build-system-markers/pyproject.toml")
+	packages, err := python.ParsePyProjectTOML(path)
+
+	expectNilErr(t, err)
+	// Requirements for different environments are all reported.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{Name: "setuptools", Version: "65.0.0", PackageManager: models.Unknown, Ecosystem: models.EcosystemPyPI, IsDirect: true, RequiresTransitiveEnrichment: true, DepGroups: []string{"build"}, LocationRole: models.LocationRoleManifest},
+		{Name: "setuptools", Version: "75.0.0", PackageManager: models.Unknown, Ecosystem: models.EcosystemPyPI, IsDirect: true, RequiresTransitiveEnrichment: true, DepGroups: []string{"build"}, LocationRole: models.LocationRoleManifest},
+	})
+}
+
+func TestParsePyProjectTOML_BuildSystemRequiresWithUvLock(t *testing.T) {
+	t.Parallel()
+
+	path := fixturePath(t, "../fixtures/pyproject-toml-extractor/build-system-with-uv-lock/pyproject.toml")
+	packages, err := python.ParsePyProjectTOML(path)
+
+	expectNilErr(t, err)
+	// uv.lock covers the project dependencies but not the build requirements.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{Name: "hatchling", Version: "1.27.0", PackageManager: models.Unknown, Ecosystem: models.EcosystemPyPI, IsDirect: true, RequiresTransitiveEnrichment: true, DepGroups: []string{"build"}, LocationRole: models.LocationRoleManifest},
+	})
+	expectBlockLines(t, packages, map[string]int{"hatchling@1.27.0": 9})
+}
+
+func TestParsePyProjectTOML_BuildSystemRequirementAlsoProjectDependency(t *testing.T) {
+	t.Parallel()
+
+	path := fixturePath(t, "../fixtures/pyproject-toml-extractor/build-system-and-project/pyproject.toml")
+	packages, err := python.ParsePyProjectTOML(path)
+
+	expectNilErr(t, err)
+	// The same pin in both sections is one package that ships with the project: not a dev dependency,
+	// located at its [project] declaration.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{Name: "setuptools", Version: "84.2.1", PackageManager: models.Unknown, Ecosystem: models.EcosystemPyPI, IsDirect: true, RequiresTransitiveEnrichment: true, DepGroups: []string{"prod", "build"}, LocationRole: models.LocationRoleManifest},
+	})
+	expectBlockLines(t, packages, map[string]int{"setuptools@84.2.1": 5})
+	if models.EcosystemPyPI.IsDevGroup(packages[0].DepGroups) {
+		t.Errorf("setuptools is a project dependency and must not be a dev dependency")
+	}
+}
+
+// ============================================================================
 // Parenthesized specifiers
 // ============================================================================
 

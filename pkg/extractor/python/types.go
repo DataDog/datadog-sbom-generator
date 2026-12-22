@@ -183,7 +183,8 @@ type PyProjectTOML struct {
 }
 
 type PyProjectBuildSystem struct {
-	BuildBackend string `toml:"build-backend"`
+	Requires     []string `toml:"requires"`
+	BuildBackend string   `toml:"build-backend"`
 }
 
 type PyProjectProject struct {

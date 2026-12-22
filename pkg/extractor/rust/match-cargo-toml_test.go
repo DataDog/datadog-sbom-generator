@@ -310,6 +310,82 @@ func TestCargoTomlMatcher_Match_BuildDependencies(t *testing.T) {
 	})
 }
 
+func TestCargoTomlMatcher_Match_NormalAndBuildDependencies(t *testing.T) {
+	t.Parallel()
+
+	sourceFile, err := extractor.OpenLocalDepFile("../fixtures/cargo/normal-and-build-deps/Cargo.toml")
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	packages := []extractor.PackageDetails{
+		{Name: "serde", PackageManager: models.Crates},
+		{Name: "cc", PackageManager: models.Crates},
+		{Name: "libc", PackageManager: models.Crates},
+		{Name: "rand", Version: "0.8.5", PackageManager: models.Crates},
+		{Name: "rand", Version: "0.9.1", PackageManager: models.Crates},
+	}
+	err = cargoTomlMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	// serde, and libc on unix, ship with the crate, so they keep prod next to build and are not dev dependencies.
+	// rand 0.9 ships on unix but isn't otherwise declared, so it is left as is; rand 0.8 is only a dev dependency.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{Name: "serde", PackageManager: models.Crates, IsDirect: true, DepGroups: []string{"prod", "build"}},
+		{Name: "cc", PackageManager: models.Crates, IsDirect: true, DepGroups: []string{"build"}},
+		{Name: "libc", PackageManager: models.Crates, IsDirect: true, DepGroups: []string{"prod", "build"}},
+		{Name: "rand", Version: "0.8.5", PackageManager: models.Crates, IsDirect: true, DepGroups: []string{"dev"}},
+		{Name: "rand", Version: "0.9.1", PackageManager: models.Crates},
+	})
+	if models.EcosystemCratesIO.IsDevGroup(packages[2].DepGroups) {
+		t.Errorf("libc is declared in [target.'cfg(unix)'.dependencies] and must not be a dev dependency")
+	}
+	if models.EcosystemCratesIO.IsDevGroup(packages[0].DepGroups) {
+		t.Errorf("serde is declared in [dependencies] and must not be a dev dependency")
+	}
+	if !models.EcosystemCratesIO.IsDevGroup(packages[1].DepGroups) {
+		t.Errorf("cc is only a build dependency and must be a dev dependency")
+	}
+}
+
+// A build dependency that is also a transitive runtime dependency in Cargo.lock ships with the crate, including when
+// the runtime dependency is declared as a [dependencies.<name>] table.
+func TestCargoTomlMatcher_Match_TransitiveRuntimeAndBuildDependency(t *testing.T) {
+	t.Parallel()
+
+	sourceFile, err := extractor.OpenLocalDepFile("../fixtures/cargo/transitive-runtime-and-build/Cargo.toml")
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	packages := []extractor.PackageDetails{
+		{Name: "cc", Version: "1.0.0", PackageManager: models.Crates},
+		{Name: "runtime", Version: "1.0.0", PackageManager: models.Crates},
+		{Name: "shared", Version: "1.0.0", PackageManager: models.Crates},
+		{Name: "test-package", Version: "0.1.0", PackageManager: models.Crates},
+	}
+	err = cargoTomlMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	// shared is pulled in at runtime by runtime, so it keeps prod next to build; cc is only a build dependency.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{Name: "cc", Version: "1.0.0", PackageManager: models.Crates, IsDirect: true, DepGroups: []string{"build"}},
+		{Name: "runtime", Version: "1.0.0", PackageManager: models.Crates},
+		{Name: "shared", Version: "1.0.0", PackageManager: models.Crates, IsDirect: true, DepGroups: []string{"prod", "build"}},
+		{Name: "test-package", Version: "0.1.0", PackageManager: models.Crates},
+	})
+	if models.EcosystemCratesIO.IsDevGroup(packages[2].DepGroups) {
+		t.Errorf("shared is a transitive runtime dependency and must not be a dev dependency")
+	}
+	if !models.EcosystemCratesIO.IsDevGroup(packages[0].DepGroups) {
+		t.Errorf("cc is only a build dependency and must be a dev dependency")
+	}
+}
+
 func TestCargoTomlMatcher_Match_AllSections(t *testing.T) {
 	t.Parallel()
 

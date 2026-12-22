@@ -1,6 +1,9 @@
 package models
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type Ecosystem string
 
@@ -53,8 +56,10 @@ func (sys Ecosystem) IsDevGroup(groups []string) bool {
 	switch sys {
 	case EcosystemNPM:
 		return sys.isNpmDevGroup(groups)
-	case EcosystemPackagist, EcosystemPyPI, EcosystemPub, EcosystemNuGet, EcosystemCratesIO:
+	case EcosystemPackagist, EcosystemPub, EcosystemNuGet:
 		return sys.isDevGroup(groups, string(DepGroupDev))
+	case EcosystemPyPI, EcosystemCratesIO:
+		return sys.isDevGroup(groups, string(DepGroupDev), string(DepGroupBuild))
 	case EcosystemConanCenter:
 		return sys.isDevGroup(groups, "build-requires")
 	case EcosystemMaven:
@@ -70,14 +75,15 @@ func (sys Ecosystem) IsDevGroup(groups []string) bool {
 	return false
 }
 
-// isMavenDevGroup defines whether the dependency is only present in tests for the maven ecosystem or not (Maven and Gradle).
+// isMavenDevGroup defines whether the dependency is only present in tests or on the Gradle build script
+// classpath for the maven ecosystem (Maven and Gradle).
 func (sys Ecosystem) isMavenDevGroup(groups []string) bool {
 	if len(groups) == 0 {
 		return false
 	}
 
 	for _, g := range groups {
-		if !strings.HasPrefix(g, "test") {
+		if !strings.HasPrefix(g, "test") && g != gradleBuildscriptClasspathGroup {
 			return false
 		}
 	}
@@ -116,13 +122,14 @@ func isBundlerDevGroup(groups []string) bool {
 	return true
 }
 
-func (sys Ecosystem) isDevGroup(groups []string, devGroupName string) bool {
+// isDevGroup returns true if every group is one of devGroupNames.
+func (sys Ecosystem) isDevGroup(groups []string, devGroupNames ...string) bool {
 	if len(groups) == 0 {
 		return false
 	}
 
 	for _, g := range groups {
-		if g != devGroupName {
+		if !slices.Contains(devGroupNames, g) {
 			return false
 		}
 	}
