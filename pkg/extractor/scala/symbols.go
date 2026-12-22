@@ -69,17 +69,18 @@ type ImportSpec struct {
 
 // ScopeNode represents a file, package, object, trait, or class lexical scope.
 type ScopeNode struct {
-	Name         string
-	Path         []string
-	Package      []string
-	File         *ParsedFile
-	Parent       *ScopeNode
-	Symbols      map[string]*Symbol
-	Objects      map[string]*ScopeNode
-	Types        map[string]*ScopeNode
-	Imports      []ImportSpec
-	Parents      []string
-	IsAutoPlugin bool
+	Name            string
+	Path            []string
+	Package         []string
+	File            *ParsedFile
+	Parent          *ScopeNode
+	Symbols         map[string]*Symbol
+	Objects         map[string]*ScopeNode
+	Types           map[string]*ScopeNode
+	Imports         []ImportSpec
+	Parents         []string
+	IsAutoPlugin    bool
+	isPackageClause bool
 }
 
 type lookupKind int
@@ -94,15 +95,23 @@ type importVisitKey struct {
 	index int
 }
 
+type importPrefixKey struct {
+	scope *ScopeNode
+	index int
+	kind  lookupKind
+}
+
 type resolveState struct {
-	visitedScopes map[*ScopeNode]bool
-	activeImports map[importVisitKey]bool
+	visitedScopes  map[*ScopeNode]bool
+	activeImports  map[importVisitKey]bool
+	importPrefixes map[importPrefixKey]*ScopeNode
 }
 
 func newResolveState() *resolveState {
 	return &resolveState{
-		visitedScopes: make(map[*ScopeNode]bool),
-		activeImports: make(map[importVisitKey]bool),
+		visitedScopes:  make(map[*ScopeNode]bool),
+		activeImports:  make(map[importVisitKey]bool),
+		importPrefixes: make(map[importPrefixKey]*ScopeNode),
 	}
 }
 
@@ -285,6 +294,7 @@ func ensureChildScopePath(parent *ScopeNode, basePath []string, parts []string, 
 		if !ok {
 			next = newScopeNode(seg, curPath, file)
 			next.Parent = cur
+			next.isPackageClause = true
 			cur.Objects[seg] = next
 		}
 		cur = next
@@ -627,17 +637,28 @@ func (t *SymbolTable) resolveQualified(ctx EvalContext, parts []string, kind loo
 	}
 
 	// Resolve head segment in ctx first (handles local/imported/aliased objects like import Versions.{Jackson => J}; J.core).
-	if headSym, ok := t.resolve(ctx, parts[0], lookupTerm, state); ok && headSym.Object != nil {
-		if sym, found := t.walkScopePath(headSym.Object, parts[1:], kind, state); found {
+	termHead, termOK := t.resolve(ctx, parts[0], lookupTerm, state)
+	if termOK && termHead.Object != nil {
+		if sym, found := t.walkScopePath(termHead.Object, parts[1:], kind, state); found {
 			return sym, true
 		}
 	}
+	typeOK := false
 	if kind == lookupType {
-		if headSym, ok := t.resolve(ctx, parts[0], lookupType, state); ok && headSym.Object != nil {
-			if sym, found := t.walkScopePath(headSym.Object, parts[1:], kind, state); found {
-				return sym, true
+		if typeHead, ok := t.resolve(ctx, parts[0], lookupType, state); ok {
+			typeOK = true
+			if typeHead.Object != nil {
+				if sym, found := t.walkScopePath(typeHead.Object, parts[1:], kind, state); found {
+					return sym, true
+				}
 			}
 		}
+	}
+
+	// Stop here if parts[0] resolved to a non-package-clause binding in ctx so a local shadow
+	// (e.g. val Versions = ... or local object Versions {}) does not fall back to RootScope.
+	if (termOK && (termHead.Object == nil || !termHead.Object.isPackageClause)) || typeOK {
+		return nil, false
 	}
 
 	// Fallback: walk from RootScope for fully-qualified package paths like com.example.V.cats.
@@ -777,6 +798,56 @@ func (t *SymbolTable) lookupInScope(scope *ScopeNode, name string, kind lookupKi
 	return nil, false
 }
 
+func (t *SymbolTable) resolveImportPrefix(
+	scope *ScopeNode,
+	index int,
+	imp ImportSpec,
+	importCtx EvalContext,
+	kind lookupKind,
+	state *resolveState,
+) (*ScopeNode, bool) {
+	if imp.Rooted && len(imp.Prefix) == 0 {
+		return t.RootScope, true
+	}
+	if len(imp.Prefix) == 0 {
+		return nil, false
+	}
+
+	prefixKey := importPrefixKey{scope: scope, index: index, kind: kind}
+	if cached, ok := state.importPrefixes[prefixKey]; ok {
+		return cached, cached != nil
+	}
+
+	visitKey := importVisitKey{scope: scope, index: index}
+	if state.activeImports[visitKey] {
+		return nil, false
+	}
+
+	state.activeImports[visitKey] = true
+	var prefixSym *Symbol
+	var ok bool
+	if imp.Rooted {
+		prefixSym, ok = t.walkScopePath(t.RootScope, imp.Prefix, lookupTerm, state)
+		if (!ok || prefixSym.Object == nil) && kind == lookupType {
+			prefixSym, ok = t.walkScopePath(t.RootScope, imp.Prefix, lookupType, state)
+		}
+	} else {
+		prefixSym, ok = t.resolveQualified(importCtx, imp.Prefix, lookupTerm, state)
+		if (!ok || prefixSym.Object == nil) && kind == lookupType {
+			prefixSym, ok = t.resolveQualified(importCtx, imp.Prefix, lookupType, state)
+		}
+	}
+	delete(state.activeImports, visitKey)
+
+	var target *ScopeNode
+	if ok && prefixSym != nil {
+		target = prefixSym.Object
+	}
+	state.importPrefixes[prefixKey] = target
+
+	return target, target != nil
+}
+
 func (t *SymbolTable) lookupViaImports(
 	scope *ScopeNode,
 	file *ParsedFile,
@@ -794,13 +865,20 @@ func (t *SymbolTable) lookupViaImports(
 		ScopeNode: scope,
 	}
 
-	resolveImportTarget := func(imp ImportSpec, targetName string) (*Symbol, bool) {
-		targetParts := append(append([]string(nil), imp.Prefix...), targetName)
-		if imp.Rooted {
-			return t.walkScopePath(t.RootScope, targetParts, kind, state)
+	resolveImportTarget := func(index int, imp ImportSpec, targetName string) (*Symbol, bool) {
+		visitKey := importVisitKey{scope: scope, index: index}
+		if state.activeImports[visitKey] {
+			return nil, false
 		}
+		prefixScope, ok := t.resolveImportPrefix(scope, index, imp, importCtx, kind, state)
+		if !ok {
+			return nil, false
+		}
+		state.activeImports[visitKey] = true
+		sym, found := t.lookupInScope(prefixScope, targetName, kind, state)
+		delete(state.activeImports, visitKey)
 
-		return t.resolveQualified(importCtx, targetParts, kind, state)
+		return sym, found
 	}
 
 	// Check explicit selectors first (later imports shadow earlier ones).
@@ -810,14 +888,7 @@ func (t *SymbolTable) lookupViaImports(
 		if !selected {
 			continue
 		}
-		key := importVisitKey{scope: scope, index: i}
-		if state.activeImports[key] {
-			continue
-		}
-		state.activeImports[key] = true
-		sym, ok := resolveImportTarget(imp, origName)
-		delete(state.activeImports, key)
-		if ok {
+		if sym, ok := resolveImportTarget(i, imp, origName); ok {
 			return sym, true
 		}
 	}
@@ -831,14 +902,7 @@ func (t *SymbolTable) lookupViaImports(
 		if _, excluded := imp.Excluded[name]; excluded {
 			continue
 		}
-		key := importVisitKey{scope: scope, index: i}
-		if state.activeImports[key] {
-			continue
-		}
-		state.activeImports[key] = true
-		sym, ok := resolveImportTarget(imp, name)
-		delete(state.activeImports, key)
-		if ok {
+		if sym, ok := resolveImportTarget(i, imp, name); ok {
 			return sym, true
 		}
 	}

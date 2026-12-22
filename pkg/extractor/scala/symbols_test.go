@@ -2,6 +2,7 @@ package scala_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/DataDog/datadog-sbom-generator/pkg/extractor/scala"
 	"github.com/stretchr/testify/assert"
@@ -1116,4 +1117,141 @@ package object catalog extends PkgBase {
 			assert.Equal(t, `"1"`, symbolExprText(siblingDepsVer))
 		})
 	}
+}
+
+func TestSymbolTableManyUnindexedWildcardImportsPerformance(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+import sbt._
+import sbt.Keys._
+import com.typesafe.sbt.SbtNativePackager._
+import com.typesafe.sbt.packager.docker.DockerPlugin.autoImport._
+import sbtassembly.AssemblyPlugin.autoImport._
+import sbtbuildinfo.BuildInfoPlugin.autoImport._
+import sbtrelease.ReleasePlugin.autoImport._
+import sbtrelease.ReleaseStateTransformations._
+import scalafix.sbt.ScalafixPlugin.autoImport._
+import org.scalafmt.sbt.ScalafmtPlugin.autoImport._
+import scoverage.ScoverageKeys._
+import com.github.sbt.git.GitPlugin.autoImport._
+import com.typesafe.tools.mima.plugin.MimaKeys._
+import sbtcrossproject.CrossPlugin.autoImport._
+import catalog.Versions
+import Versions._
+import com.eed3si9n.jarjarabrams.JarJarPlugin.autoImport._
+import pl.project13.scala.sbt.JmhPlugin.autoImport._
+`),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Catalog.scala",
+				Content: []byte(`
+package catalog
+object Versions {
+  val cats = "2.12.0"
+}
+`),
+			},
+		},
+	)
+
+	ctx := table.FileContext(parsed.SbtFiles[0])
+
+	start := time.Now()
+	_, ok := table.Resolve(ctx, "definitelyUnknownIdentifier")
+	elapsed := time.Since(start)
+	assert.False(t, ok)
+	assert.Less(t, elapsed, 100*time.Millisecond, "unresolved lookup across many external wildcard imports should not blow up factorially")
+
+	// Chained import mixed among unindexed external wildcard imports still resolves.
+	catsSym, ok := table.Resolve(ctx, "cats")
+	require.True(t, ok)
+	assert.Equal(t, `"2.12.0"`, symbolExprText(catsSym))
+}
+
+func TestSymbolTableShadowingHeadStopsRootScopeFallback(t *testing.T) {
+	t.Parallel()
+
+	t.Run("local val alias shadows root object", func(t *testing.T) {
+		t.Parallel()
+
+		parsed, table := mustBuildTable(t,
+			[]scala.SourceFile{
+				{
+					Path: "build.sbt",
+					Content: []byte(`
+val Versions = OtherVersions
+`),
+				},
+			},
+			[]scala.SourceFile{
+				{
+					Path: "project/Versions.scala",
+					Content: []byte(`
+object Versions {
+  val cats = "1"
+}
+`),
+				},
+			},
+		)
+
+		ctx := table.FileContext(parsed.SbtFiles[0])
+
+		// Local val Versions shadows project-level object Versions; must not fall back to RootScope.
+		_, ok := table.ResolveQualified(ctx, []string{"Versions", "cats"})
+		assert.False(t, ok)
+
+		// Explicit _root_ still reaches project-level object Versions.
+		rootedSym, ok := table.ResolveQualified(ctx, []string{"_root_", "Versions", "cats"})
+		require.True(t, ok)
+		assert.Equal(t, `"1"`, symbolExprText(rootedSym))
+	})
+
+	t.Run("local object without member shadows root object", func(t *testing.T) {
+		t.Parallel()
+
+		parsed, table := mustBuildTable(t,
+			[]scala.SourceFile{
+				{
+					Path: "build.sbt",
+					Content: []byte(`
+object Versions {
+  val other = "2"
+}
+`),
+				},
+			},
+			[]scala.SourceFile{
+				{
+					Path: "project/Versions.scala",
+					Content: []byte(`
+object Versions {
+  val cats = "1"
+}
+`),
+				},
+			},
+		)
+
+		ctx := table.FileContext(parsed.SbtFiles[0])
+
+		otherSym, ok := table.ResolveQualified(ctx, []string{"Versions", "other"})
+		require.True(t, ok)
+		assert.Equal(t, `"2"`, symbolExprText(otherSym))
+
+		// Missing member on shadowing local object Versions must not fall back to RootScope's Versions.
+		_, ok = table.ResolveQualified(ctx, []string{"Versions", "cats"})
+		assert.False(t, ok)
+
+		rootedSym, ok := table.ResolveQualified(ctx, []string{"_root_", "Versions", "cats"})
+		require.True(t, ok)
+		assert.Equal(t, `"1"`, symbolExprText(rootedSym))
+	})
 }
