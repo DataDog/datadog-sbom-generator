@@ -258,6 +258,35 @@ func TestIsPomBuild(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "sbt-pom-reader via libraryDependencies in project/plugins.sbt",
+			files: map[string]string{
+				"build.sbt":           `name := "hybrid"`,
+				"project/plugins.sbt": `libraryDependencies += "com.typesafe.sbt" % "sbt-pom-reader" % "2.1.0"`,
+			},
+			want: true,
+		},
+		{
+			name: "sbt-pom-reader module ID assigned to val in project/*.scala",
+			files: map[string]string{
+				"project/Plugins.scala": "object Plugins { val pomReader = \"com.typesafe.sbt\" % \"sbt-pom-reader\" % \"2.1.0\" }\n",
+			},
+			want: true,
+		},
+		{
+			name: "benign sbt-pom-reader strings in root build.sbt are ignored",
+			files: map[string]string{
+				"build.sbt": "name := \"sbt-pom-reader-example\"\ndescription := \"Migrated from sbt-pom-reader\"\n",
+			},
+			want: false,
+		},
+		{
+			name: "benign non-plugin sbt-pom-reader strings in project/plugins.sbt are ignored",
+			files: map[string]string{
+				"project/plugins.sbt": "val note = \"sbt-pom-reader-example\"\nval exact = \"sbt-pom-reader\"\naddSbtPlugin(\"com.example\" % \"sbt-pom-reader-example\" % \"1.0.0\")\n",
+			},
+			want: false,
+		},
+		{
 			name: "unrelated identifier containing PomBuild substring is ignored",
 			files: map[string]string{
 				"project/Build.scala": "object MyPomBuilder { val label = \"PomBuild\" }\n",
