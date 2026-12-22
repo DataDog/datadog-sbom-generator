@@ -27,6 +27,7 @@ type Container struct {
 	FQN      string
 	Name     string
 	Parent   string
+	Package  string
 	File     *ParsedFile
 	Extends  []string
 	Bindings map[string]*Binding
@@ -141,7 +142,11 @@ func (st *SymbolTable) indexStatements(pf *ParsedFile, fs *FileScope, block *tre
 		case "package_clause":
 			name := extractQualifiedName(child.ChildByFieldName("name"), pf.Source)
 			if body := child.ChildByFieldName("body"); body != nil {
-				st.indexStatements(pf, fs, body, joinFQN(curPkg, name), parent)
+				bracedPkg := joinFQN(curPkg, name)
+				if parent == nil && fs.Package == "" {
+					fs.Package = bracedPkg
+				}
+				st.indexStatements(pf, fs, body, bracedPkg, parent)
 			} else if name != "" {
 				curPkg = joinFQN(curPkg, name)
 				if parent == nil && fs.Package == "" {
@@ -210,10 +215,12 @@ func (st *SymbolTable) indexContainer(pf *ParsedFile, fs *FileScope, node *trees
 	c, exists := st.Containers[fqn]
 	if !exists {
 		c = &Container{
-			FQN: fqn, Name: name, Parent: parentFQN, File: pf,
+			FQN: fqn, Name: name, Parent: parentFQN, Package: pkg, File: pf,
 			Bindings: make(map[string]*Binding), Children: make(map[string]*Container),
 		}
 		st.Containers[fqn] = c
+	} else if c.Package == "" {
+		c.Package = pkg
 	}
 	if ext := node.ChildByFieldName("extend"); ext != nil {
 		for i := range ext.NamedChildCount() {
@@ -245,6 +252,9 @@ func (st *SymbolTable) walkHierarchy(c *Container, visited map[*Container]bool, 
 	}
 	for _, parentName := range c.Extends {
 		parent := st.resolveContainerPath(c.File, c.Parent, strings.Split(parentName, "."), make(map[string]bool))
+		if parent == nil && c.Package != "" {
+			parent = st.Containers[joinFQN(c.Package, parentName)]
+		}
 		if st.walkHierarchy(parent, visited, visit) {
 			return true
 		}
@@ -319,12 +329,12 @@ func (st *SymbolTable) resolveContainerPath(file *ParsedFile, scope string, part
 			return cur
 		}
 	}
-	if fs := st.Files[file]; fs != nil {
-		if fs.Package != "" {
-			if c, ok := st.Containers[joinFQN(fs.Package, full)]; ok {
-				return c
-			}
+	if pkg := st.activePackage(file, scope); pkg != "" {
+		if c, ok := st.Containers[joinFQN(pkg, full)]; ok {
+			return c
 		}
+	}
+	if fs := st.Files[file]; fs != nil {
 		if c := st.resolveContainerViaImports(fs.Imports, parts); c != nil {
 			return c
 		}
@@ -349,17 +359,30 @@ func (st *SymbolTable) resolveContainerHead(file *ParsedFile, scope string, name
 		if c, ok := fs.Containers[name]; ok {
 			return c
 		}
-		if fs.Package != "" {
-			if c, ok := st.Containers[joinFQN(fs.Package, name)]; ok {
-				return c
-			}
+	}
+	if pkg := st.activePackage(file, scope); pkg != "" {
+		if c, ok := st.Containers[joinFQN(pkg, name)]; ok {
+			return c
 		}
+	}
+	if fs := st.Files[file]; fs != nil {
 		if c := st.resolveContainerViaImports(fs.Imports, []string{name}); c != nil {
 			return c
 		}
 	}
 
 	return st.RootObjects[name]
+}
+
+func (st *SymbolTable) activePackage(file *ParsedFile, scope string) string {
+	if c := st.Containers[scope]; c != nil && c.Package != "" {
+		return c.Package
+	}
+	if fs := st.Files[file]; fs != nil {
+		return fs.Package
+	}
+
+	return ""
 }
 
 func (st *SymbolTable) resolveContainerViaImports(imports []ImportEntry, parts []string) *Container {

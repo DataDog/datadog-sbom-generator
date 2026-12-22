@@ -158,7 +158,27 @@ object Direct {
 package org.acme {
   object Libs {
     val tapir = "1.11.4"
+    val shared = Shared.version
   }
+}
+package org.other {
+  object OtherLibs {
+    val shared = Shared.version
+  }
+}
+`,
+		"AcmeShared.scala": `
+package org.acme
+
+object Shared {
+  val version = "2.13.14"
+}
+`,
+		"OtherShared.scala": `
+package org.other
+
+object Shared {
+  val version = "3.3.3"
 }
 `,
 	}, map[string]string{
@@ -194,12 +214,21 @@ import com.example.build.Versions as V
 	_, ok = st.Resolve(sbt, "", "hidden")
 	assert.False(t, ok)
 
-	// Same-package lookup across containers in project/*.scala.
+	// Same-package lookup across containers in project/*.scala (unbraced and braced packages).
 	for _, pf := range build.ProjectFiles {
-		if filepath.Base(pf.Path) == "Pkg.scala" {
+		switch filepath.Base(pf.Path) {
+		case "Pkg.scala":
 			b, ok = st.ResolveQualified(pf, "com.example.build.Direct", []string{"Versions", "cats"})
 			require.True(t, ok)
 			assert.Equal(t, `"2.12.0"`, bindingText(b))
+		case "Braced.scala":
+			b, ok = st.ResolveQualified(pf, "org.acme.Libs", []string{"Shared", "version"})
+			require.True(t, ok)
+			assert.Equal(t, `"2.13.14"`, bindingText(b))
+
+			b, ok = st.ResolveQualified(pf, "org.other.OtherLibs", []string{"Shared", "version"})
+			require.True(t, ok)
+			assert.Equal(t, `"3.3.3"`, bindingText(b))
 		}
 	}
 }
