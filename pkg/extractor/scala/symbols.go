@@ -173,14 +173,12 @@ type SubprojectSpec struct {
 
 // SymbolTable is a shared cross-file symbol table for a single sbt BuildRoot.
 type SymbolTable struct {
-	Parsed            *ParsedBuildRoot
-	RootScope         *ScopeNode
-	FileScopes        map[*ParsedFile]*ScopeNode
-	AutoImports       []*ScopeNode
-	SbtFiles          []*ParsedFile
-	ProjectScalaFiles []*ParsedFile
-	Settings          []SettingAssignment
-	subprojects       map[string]*SubprojectSpec
+	RootScope   *ScopeNode
+	FileScopes  map[*ParsedFile]*ScopeNode
+	AutoImports []*ScopeNode
+	SbtFiles    []*ParsedFile
+	Settings    []SettingAssignment
+	subprojects map[string]*SubprojectSpec
 }
 
 var knownSettingKeys = map[string]struct{}{
@@ -217,7 +215,6 @@ func newScopeNode(name string, path []string, file *ParsedFile) *ScopeNode {
 // BuildSymbolTable indexes all project/*.scala and root *.sbt files in parsed into one shared SymbolTable.
 func BuildSymbolTable(parsed *ParsedBuildRoot) *SymbolTable {
 	table := &SymbolTable{
-		Parsed:      parsed,
 		RootScope:   newScopeNode("", nil, nil),
 		FileScopes:  make(map[*ParsedFile]*ScopeNode),
 		subprojects: make(map[string]*SubprojectSpec),
@@ -226,7 +223,6 @@ func BuildSymbolTable(parsed *ParsedBuildRoot) *SymbolTable {
 		return table
 	}
 
-	table.ProjectScalaFiles = parsed.ProjectScalaFiles
 	table.SbtFiles = parsed.SbtFiles
 
 	// Pass 1: index definitions, nested objects, imports, and subprojects across project/*.scala and *.sbt.
@@ -387,7 +383,7 @@ func (t *SymbolTable) bindPattern(
 		}
 		t.bindPattern(pf, unwrapParens(inner), valueNode, scope, globalTarget, scopePath)
 	case "tuple_pattern":
-		unwrappedVal := unwrapParens(valueNode)
+		unwrappedVal := unwrapParensOrSingleBlock(valueNode)
 		if unwrappedVal == nil || unwrappedVal.Kind() != "tuple_expression" {
 			return
 		}
@@ -547,6 +543,13 @@ func inspectSubprojectExpr(node *treesitter.Node, src []byte) (bool, bool, []*tr
 	}
 
 	switch node.Kind() {
+	case "indented_block", "block":
+		children := nonCommentNamedChildren(node)
+		if len(children) == 0 {
+			return false, false, nil
+		}
+
+		return inspectSubprojectExpr(children[len(children)-1], src)
 	case "identifier":
 		return unquoteIdentifier(node.Utf8Text(src)) == "project", false, nil
 	case "infix_expression":
@@ -1165,7 +1168,7 @@ func (t *SymbolTable) resolveSettingAlias(
 		return "", false
 	}
 
-	node = unwrapParens(node)
+	node = unwrapParensOrSingleBlock(node)
 	if isErrorOrMissing(node) {
 		return "", false
 	}
@@ -1465,6 +1468,20 @@ func parseNamespaceSelectors(node *treesitter.Node, src []byte) (map[string]stri
 	}
 
 	return selected, excluded, wildcard
+}
+
+func unwrapParensOrSingleBlock(node *treesitter.Node) *treesitter.Node {
+	for {
+		node = unwrapParens(node)
+		if node == nil || (node.Kind() != "indented_block" && node.Kind() != "block") {
+			return node
+		}
+		inner := singleNonCommentNamedChild(node)
+		if inner == nil {
+			return node
+		}
+		node = inner
+	}
 }
 
 func unwrapGenericFunction(node *treesitter.Node) *treesitter.Node {

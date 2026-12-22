@@ -384,3 +384,41 @@ beta / scalaVersion := "3.3.3"
 
 	assert.Equal(t, []string{"alpha", "beta", "mid", "zeta"}, table.Subprojects())
 }
+
+func TestSymbolTableScala3IndentedBlocks(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+val depsAlias =
+  libraryDependencies
+
+val refAlias = depsAlias
+
+lazy val core =
+  project
+    .in(file("core"))
+    .settings(scalaVersion := "3.4.1")
+`),
+			},
+		},
+		nil,
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+	eval := scala.NewEvaluator(table)
+
+	key, ok := table.ResolveSettingAlias(ctx, findValExprNode(t, sbt, "refAlias"))
+	require.True(t, ok)
+	assert.Equal(t, "libraryDependencies", key)
+
+	assert.Equal(t, []string{"core"}, table.Subprojects())
+
+	sv, ok := eval.ScalaVersion("core")
+	require.True(t, ok)
+	assert.Equal(t, "3.4.1", sv)
+}

@@ -124,7 +124,7 @@ func (e *Evaluator) eval(ctx EvalContext, node *treesitter.Node, state *evalStat
 		return Value{}
 	case "identifier":
 		return e.evalIdentifier(ctx, node, state)
-	case "block":
+	case "block", "indented_block":
 		return e.evalBlock(ctx, node, state)
 	case "generic_function":
 		return e.evalGenericFunction(ctx, node, state)
@@ -321,7 +321,7 @@ func (e *Evaluator) bindLocalVal(ctx EvalContext, node *treesitter.Node, state *
 			}
 		}
 	case "tuple_pattern":
-		unwrappedVal := unwrapParens(valueNode)
+		unwrappedVal := unwrapParensOrSingleBlock(valueNode)
 		if unwrappedVal == nil || unwrappedVal.Kind() != "tuple_expression" {
 			return
 		}
@@ -757,8 +757,8 @@ func (e *Evaluator) applyMapper(
 		return nil, "", false
 	}
 
-	// Unwrap `{ x => ... }` single-lambda block.
-	if mapper.Kind() == "block" {
+	// Unwrap `{ x => ... }` or Scala 3 indented single-lambda block.
+	if mapper.Kind() == "block" || mapper.Kind() == "indented_block" {
 		inner := singleNonCommentNamedChild(mapper)
 		if inner != nil && inner.Kind() == "lambda_expression" {
 			mapper = inner
@@ -1012,7 +1012,7 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 	defer func() { state.depth-- }()
 
 	switch node.Kind() {
-	case "block":
+	case "block", "indented_block":
 		blockCtx, lastExpr, ok := e.prepareBlock(ctx, node, state)
 		if !ok {
 			return BoundExpr{}, false

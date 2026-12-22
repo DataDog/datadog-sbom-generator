@@ -561,3 +561,118 @@ object ImpB { import ImpA._ }
 	_, ok = eval.CrossScalaVersions("")
 	assert.False(t, ok)
 }
+
+func TestEvalScala3IndentedBlocks(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+val simple =
+  "abc"
+
+val multi =
+  val prefix = "1.2"
+  val suffix = ".3"
+  prefix + suffix
+
+val seqVal =
+  Seq("a", "b")
+
+def helper(m: String) =
+  s"lib-$m"
+
+val fromDef = helper("core")
+
+val mapped = Seq("x", "y").map:
+  v => s"p-$v"
+
+val defSetting = Def.setting:
+  val base = "2.13"
+  base + ".14"
+`),
+			},
+		},
+		nil,
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+	eval := scala.NewEvaluator(table)
+
+	v, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "simple"))
+	require.True(t, ok)
+	assert.Equal(t, "abc", v)
+
+	v, ok = eval.EvalString(ctx, findValExprNode(t, sbt, "multi"))
+	require.True(t, ok)
+	assert.Equal(t, "1.2.3", v)
+
+	list, ok := eval.EvalStringList(ctx, findValExprNode(t, sbt, "seqVal"))
+	require.True(t, ok)
+	assert.Equal(t, []string{"a", "b"}, list)
+
+	items, ok := eval.ExpandSeq(ctx, findValExprNode(t, sbt, "seqVal"))
+	require.True(t, ok)
+	assert.Len(t, items, 2)
+
+	v, ok = eval.EvalString(ctx, findValExprNode(t, sbt, "fromDef"))
+	require.True(t, ok)
+	assert.Equal(t, "lib-core", v)
+
+	list, ok = eval.EvalStringList(ctx, findValExprNode(t, sbt, "mapped"))
+	require.True(t, ok)
+	assert.Equal(t, []string{"p-x", "p-y"}, list)
+
+	v, ok = eval.EvalString(ctx, findValExprNode(t, sbt, "defSetting"))
+	require.True(t, ok)
+	assert.Equal(t, "2.13.14", v)
+}
+
+func TestEvalBooleansAndMaxListItemsGuard(t *testing.T) {
+	t.Parallel()
+
+	// Double a 1-element Seq 14 times -> 16384 items (> maxListItems = 10000).
+	var listBuf strings.Builder
+	listBuf.WriteString("val bTrue = true\n")
+	listBuf.WriteString("val bFalse = false\n")
+	listBuf.WriteString("val bInterp = s\"t=$bTrue,f=$bFalse\"\n")
+	listBuf.WriteString("val l0 = Seq(\"a\")\n")
+	for i := 1; i <= 14; i++ {
+		fmt.Fprintf(&listBuf, "val l%d = l%d ++ l%d\n", i, i-1, i-1)
+	}
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{{Path: "build.sbt", Content: []byte(listBuf.String())}},
+		nil,
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+	eval := scala.NewEvaluator(table)
+
+	vt := eval.Eval(ctx, findValExprNode(t, sbt, "bTrue"))
+	assert.Equal(t, scala.ValueBool, vt.Kind)
+	assert.True(t, vt.Bool)
+
+	vf := eval.Eval(ctx, findValExprNode(t, sbt, "bFalse"))
+	assert.Equal(t, scala.ValueBool, vf.Kind)
+	assert.False(t, vf.Bool)
+
+	interp, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "bInterp"))
+	require.True(t, ok)
+	assert.Equal(t, "t=true,f=false", interp)
+
+	// l13 has 8192 items (under limit), l14 would have 16384 items (exceeds maxListItems).
+	under, ok := eval.EvalStringList(ctx, findValExprNode(t, sbt, "l13"))
+	require.True(t, ok)
+	assert.Len(t, under, 8192)
+
+	over := eval.Eval(ctx, findValExprNode(t, sbt, "l14"))
+	assert.False(t, over.IsResolved())
+
+	_, ok = eval.ExpandSeq(ctx, findValExprNode(t, sbt, "l14"))
+	assert.False(t, ok)
+}
