@@ -783,7 +783,7 @@ func (e MavenLockExtractor) buildPackages(lockfile MavenLockFile, context extrac
 			coordinates := plugin.coordinates
 			dependencies := plugin.dependencies
 			if management, ok := managedByName[coordinates.name()]; ok && useManagement {
-				if coordinates.version == "" {
+				if !plugin.versionDeclared {
 					coordinates.version = management.coordinates.version
 					coordinates.isDynamicVersion = management.coordinates.isDynamicVersion
 					coordinates.versionAt = management.coordinates.versionAt
@@ -812,6 +812,9 @@ type mergedBuildPlugin struct {
 	declaration  MavenLockDependency
 	coordinates  mavenCoordinates
 	dependencies mergedPluginDependencies
+	// versionDeclared is true when a declaration writes a <version>, even one whose properties can't be resolved:
+	// that version is then unknown, and no inherited or managed version replaces it.
+	versionDeclared bool
 }
 
 type mergedPluginDependency struct {
@@ -873,7 +876,9 @@ func mergeBuildPlugins(plugins []MavenLockBuildPlugin, lockfile MavenLockFile, c
 		previous := current.coordinates
 		current.declaration = plugin.Plugin
 		current.coordinates = coordinates
-		if coordinates.version == "" && ok {
+		if strings.TrimSpace(plugin.Plugin.Version.Value) != "" {
+			current.versionDeclared = true
+		} else if ok {
 			// A redeclaration without a version keeps the inherited one, exact or not.
 			current.coordinates.version = previous.version
 			current.coordinates.isDynamicVersion = previous.isDynamicVersion

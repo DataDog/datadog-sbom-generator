@@ -3469,3 +3469,26 @@ func TestParseMavenLock_BuildPluginsWithPlaceholders(t *testing.T) {
 		},
 	})
 }
+
+func TestMavenLock_UnresolvedPluginVersionOverride(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+
+	path := filepath.FromSlash(filepath.Join(dir, "../fixtures/maven/unresolved-plugin-versions/pom.xml"))
+	packages, err := java.ParseMavenLock(path)
+	require.NoError(t, err)
+
+	// A written version that can't be resolved hides the parent's version and the managed one: the version Maven
+	// uses is unknown, so the plugin is not reported.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.codehaus.mojo:exec-maven-plugin",
+			Version:        "3.5.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+	})
+}
