@@ -139,7 +139,7 @@ object Dependencies {
 	assert.Equal(t, []string{"Dependencies", "Compile"}, cfgSym.Scope)
 	assert.Equal(t, "internalConfigVer", symbolExprText(cfgSym))
 
-	internalSym, ok := table.Resolve(scala.EvalContext{File: cfgSym.File, Scope: cfgSym.Scope}, "internalConfigVer")
+	internalSym, ok := table.Resolve(cfgSym.EvalContext(), "internalConfigVer")
 	require.True(t, ok)
 	assert.Equal(t, []string{"Dependencies"}, internalSym.Scope)
 	assert.Equal(t, `"1.4.3"`, symbolExprText(internalSym))
@@ -508,7 +508,7 @@ package com.nested {
 	// Same-package sibling lookup from inside a braced package_clause body.
 	sibRef, ok := table.ResolveQualified(sbtCtx, []string{"com", "example", "Sibling", "ref"})
 	require.True(t, ok)
-	bracedCats, ok := table.ResolveQualified(scala.EvalContext{File: sibRef.File, Scope: sibRef.Scope}, []string{"Braced", "cats"})
+	bracedCats, ok := table.ResolveQualified(sibRef.EvalContext(), []string{"Braced", "cats"})
 	require.True(t, ok)
 	assert.Equal(t, `"2.12.0"`, symbolExprText(bracedCats))
 }
@@ -765,4 +765,141 @@ object Child extends BaseTrait
 
 	_, ok = table.ResolveQualified(ctx, []string{"BaseTrait", "traitVal"})
 	assert.False(t, ok)
+}
+
+func TestSymbolTableCompanionDefiningEvalContext(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path:    "build.sbt",
+				Content: []byte("val v = Deps.selected\n"),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Catalog.scala",
+				Content: []byte(`
+trait Catalog {
+  val version = "1"
+  val traitOnly = "from-trait"
+  val selected = version
+}
+object Catalog {
+  val version = "2"
+  val objOnly = "from-obj"
+  val objSelected = version
+}
+object Deps extends Catalog
+`),
+			},
+		},
+	)
+
+	ctx := table.FileContext(parsed.SbtFiles[0])
+
+	// Deps.selected is defined in trait Catalog: its defining EvalContext must resolve trait Catalog's version ("1").
+	selectedSym, ok := table.ResolveQualified(ctx, []string{"Deps", "selected"})
+	require.True(t, ok)
+	assert.Equal(t, "version", symbolExprText(selectedSym))
+
+	traitVerSym, ok := table.Resolve(selectedSym.EvalContext(), "version")
+	require.True(t, ok)
+	assert.Equal(t, `"1"`, symbolExprText(traitVerSym))
+
+	// Trait's defining context must not see companion object-only members.
+	_, ok = table.Resolve(selectedSym.EvalContext(), "objOnly")
+	assert.False(t, ok)
+
+	// Catalog.objSelected is defined in object Catalog: its defining EvalContext must resolve object Catalog's version ("2").
+	objSelectedSym, ok := table.ResolveQualified(ctx, []string{"Catalog", "objSelected"})
+	require.True(t, ok)
+
+	objVerSym, ok := table.Resolve(objSelectedSym.EvalContext(), "version")
+	require.True(t, ok)
+	assert.Equal(t, `"2"`, symbolExprText(objVerSym))
+
+	// Companion object's defining context must not see trait-only members.
+	_, ok = table.Resolve(objSelectedSym.EvalContext(), "traitOnly")
+	assert.False(t, ok)
+}
+
+func TestSymbolTableRootQualifiedPathsBypassLocalShadowing(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+import _root_.catalog.Versions._
+import _root_.catalog.Versions.{cats => rootedCats}
+import _root_.{TopObj => RootTopObj}
+
+object catalog {
+  object Versions {
+    val cats = "2"
+  }
+}
+
+val TopObj = "local-shadow"
+`),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Catalog.scala",
+				Content: []byte(`
+package catalog
+object Versions {
+  val cats = "1"
+}
+`),
+			},
+			{
+				Path: "project/TopObj.scala",
+				Content: []byte(`
+object TopObj {
+  val ver = "9.9.9"
+}
+`),
+			},
+		},
+	)
+
+	ctx := table.FileContext(parsed.SbtFiles[0])
+
+	// Unrooted qualified lookup hits the local shadowing object catalog in build.sbt.
+	localSym, ok := table.ResolveQualified(ctx, []string{"catalog", "Versions", "cats"})
+	require.True(t, ok)
+	assert.Equal(t, `"2"`, symbolExprText(localSym))
+
+	// _root_-qualified lookup walks RootScope directly and resolves project/Catalog.scala ("1").
+	rootedSym, ok := table.ResolveQualified(ctx, []string{"_root_", "catalog", "Versions", "cats"})
+	require.True(t, ok)
+	assert.Equal(t, `"1"`, symbolExprText(rootedSym))
+
+	// Single-segment _root_ lookup resolves the default-package object in RootScope instead of local val.
+	topSym, ok := table.ResolveQualified(ctx, []string{"_root_", "TopObj"})
+	require.True(t, ok)
+	assert.Equal(t, scala.SymbolObject, topSym.Kind)
+
+	topVerSym, ok := table.ResolveQualified(ctx, []string{"_root_", "TopObj", "ver"})
+	require.True(t, ok)
+	assert.Equal(t, `"9.9.9"`, symbolExprText(topVerSym))
+
+	// Rooted wildcard and explicit imports bypass the shadowing local object catalog.
+	importedWildcard, ok := table.Resolve(ctx, "cats")
+	require.True(t, ok)
+	assert.Equal(t, `"1"`, symbolExprText(importedWildcard))
+
+	importedExplicit, ok := table.Resolve(ctx, "rootedCats")
+	require.True(t, ok)
+	assert.Equal(t, `"1"`, symbolExprText(importedExplicit))
+
+	// Single-segment rooted import resolves RootScope's TopObj rather than the local val shadow.
+	rootTopVer, ok := table.ResolveQualified(ctx, []string{"RootTopObj", "ver"})
+	require.True(t, ok)
+	assert.Equal(t, `"9.9.9"`, symbolExprText(rootTopVer))
 }

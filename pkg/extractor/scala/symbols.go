@@ -9,8 +9,9 @@ import (
 
 // EvalContext describes the file and enclosing lexical scope in which an AST expression is resolved.
 type EvalContext struct {
-	File  *ParsedFile
-	Scope []string
+	File      *ParsedFile
+	Scope     []string
+	ScopeNode *ScopeNode
 }
 
 // SymbolKind classifies an indexed Scala/sbt symbol.
@@ -33,19 +34,34 @@ type ParamSpec struct {
 
 // Symbol describes a single indexed binding inside a BuildRoot.
 type Symbol struct {
-	ID       string
-	Name     string
-	Kind     SymbolKind
-	File     *ParsedFile
-	Scope    []string
-	ExprNode *treesitter.Node
-	Params   []ParamSpec
-	Object   *ScopeNode
+	ID        string
+	Name      string
+	Kind      SymbolKind
+	File      *ParsedFile
+	Scope     []string
+	ScopeNode *ScopeNode
+	ExprNode  *treesitter.Node
+	Params    []ParamSpec
+	Object    *ScopeNode
+}
+
+// EvalContext returns the defining EvalContext for s.
+func (s *Symbol) EvalContext() EvalContext {
+	if s == nil {
+		return EvalContext{}
+	}
+
+	return EvalContext{
+		File:      s.File,
+		Scope:     s.Scope,
+		ScopeNode: s.ScopeNode,
+	}
 }
 
 // ImportSpec represents one clause of a Scala 2 or Scala 3 import declaration.
 type ImportSpec struct {
 	Prefix   []string
+	Rooted   bool
 	Wildcard bool
 	Selected map[string]string   // localName -> originalName
 	Excluded map[string]struct{} // excluded original names (name => _ / name as _)
@@ -57,6 +73,7 @@ type ScopeNode struct {
 	Path         []string
 	Package      []string
 	File         *ParsedFile
+	Parent       *ScopeNode
 	Symbols      map[string]*Symbol
 	Objects      map[string]*ScopeNode
 	Types        map[string]*ScopeNode
@@ -180,6 +197,7 @@ func (t *SymbolTable) ensurePackageScope(pkgPath []string) *ScopeNode {
 		next, ok := cur.Objects[seg]
 		if !ok {
 			next = newScopeNode(seg, pkgPath[:i+1], nil)
+			next.Parent = cur
 			cur.Objects[seg] = next
 		}
 		cur = next
@@ -266,6 +284,7 @@ func ensureChildScopePath(parent *ScopeNode, basePath []string, parts []string, 
 		next, ok := cur.Objects[seg]
 		if !ok {
 			next = newScopeNode(seg, curPath, file)
+			next.Parent = cur
 			cur.Objects[seg] = next
 		}
 		cur = next
@@ -309,12 +328,13 @@ func (t *SymbolTable) bindPattern(
 			return
 		}
 		sym := &Symbol{
-			ID:       makeSymbolID(pf, pattern, name),
-			Name:     name,
-			Kind:     SymbolVal,
-			File:     pf,
-			Scope:    append([]string(nil), scopePath...),
-			ExprNode: valueNode,
+			ID:        makeSymbolID(pf, pattern, name),
+			Name:      name,
+			Kind:      SymbolVal,
+			File:      pf,
+			Scope:     append([]string(nil), scopePath...),
+			ScopeNode: scope,
+			ExprNode:  valueNode,
 		}
 		scope.Symbols[name] = sym
 		if globalTarget != nil {
@@ -383,13 +403,14 @@ func (t *SymbolTable) indexFunctionDefinition(
 	}
 
 	sym := &Symbol{
-		ID:       makeSymbolID(pf, nameNode, name),
-		Name:     name,
-		Kind:     SymbolDef,
-		File:     pf,
-		Scope:    append([]string(nil), scopePath...),
-		ExprNode: bodyNode,
-		Params:   params,
+		ID:        makeSymbolID(pf, nameNode, name),
+		Name:      name,
+		Kind:      SymbolDef,
+		File:      pf,
+		Scope:     append([]string(nil), scopePath...),
+		ScopeNode: scope,
+		ExprNode:  bodyNode,
+		Params:    params,
 	}
 	scope.Symbols[name] = sym
 	if globalTarget != nil {
@@ -416,6 +437,7 @@ func (t *SymbolTable) indexObjectDefinition(
 
 	childPath := append(append([]string(nil), parentPath...), name)
 	objScope := newScopeNode(name, childPath, pf)
+	objScope.Parent = parentScope
 	objScope.Parents = extractExtendsParents(node.ChildByFieldName("extend"), pf.Source)
 	for _, p := range objScope.Parents {
 		if p == "AutoPlugin" || p == "sbt.AutoPlugin" {
@@ -434,12 +456,13 @@ func (t *SymbolTable) indexObjectDefinition(
 	} else {
 		parentScope.Objects[name] = objScope
 		sym := &Symbol{
-			ID:     makeSymbolID(pf, nameNode, name),
-			Name:   name,
-			Kind:   SymbolObject,
-			File:   pf,
-			Scope:  append([]string(nil), parentPath...),
-			Object: objScope,
+			ID:        makeSymbolID(pf, nameNode, name),
+			Name:      name,
+			Kind:      SymbolObject,
+			File:      pf,
+			Scope:     append([]string(nil), parentPath...),
+			ScopeNode: parentScope,
+			Object:    objScope,
 		}
 		parentScope.Symbols[name] = sym
 
@@ -474,7 +497,7 @@ func (t *SymbolTable) resolve(ctx EvalContext, name string, kind lookupKind, sta
 	// 1. Search enclosing lexical scopes upward within ctx.File.
 	if ctx.File != nil {
 		if fileScope, ok := t.FileScopes[ctx.File]; ok {
-			chain := scopeChain(fileScope, ctx.Scope)
+			chain := scopeChain(fileScope, ctx)
 			for i := len(chain) - 1; i >= 0; i-- {
 				sc := chain[i]
 				if sym, found := t.lookupInScope(sc, name, kind, state); found {
@@ -536,8 +559,12 @@ func (t *SymbolTable) ResolveQualified(ctx EvalContext, parts []string) (*Symbol
 		return nil, false
 	}
 
-	if parts[0] == "_root_" && len(parts) > 1 {
-		parts = parts[1:]
+	if parts[0] == "_root_" {
+		if len(parts) == 1 {
+			return nil, false
+		}
+
+		return t.walkScopePath(t.RootScope, parts[1:], lookupTerm, newResolveState())
 	}
 
 	if len(parts) == 1 {
@@ -551,8 +578,12 @@ func (t *SymbolTable) resolveQualified(ctx EvalContext, parts []string, kind loo
 	if len(parts) == 0 {
 		return nil, false
 	}
-	if parts[0] == "_root_" && len(parts) > 1 {
-		parts = parts[1:]
+	if parts[0] == "_root_" {
+		if len(parts) == 1 {
+			return nil, false
+		}
+
+		return t.walkScopePath(t.RootScope, parts[1:], kind, state)
 	}
 	if len(parts) == 1 {
 		return t.resolve(ctx, parts[0], kind, state)
@@ -604,12 +635,13 @@ func (t *SymbolTable) walkScopePath(start *ScopeNode, parts []string, kind looku
 
 func scopeSymbol(obj *ScopeNode) *Symbol {
 	return &Symbol{
-		ID:     "scope:" + strings.Join(obj.Path, "."),
-		Name:   obj.Name,
-		Kind:   SymbolObject,
-		File:   obj.File,
-		Scope:  obj.Path,
-		Object: obj,
+		ID:        "scope:" + strings.Join(obj.Path, "."),
+		Name:      obj.Name,
+		Kind:      SymbolObject,
+		File:      obj.File,
+		Scope:     parentScopePath(obj.Path),
+		ScopeNode: obj.Parent,
+		Object:    obj,
 	}
 }
 
@@ -642,8 +674,9 @@ func (t *SymbolTable) lookupInScope(scope *ScopeNode, name string, kind lookupKi
 	defer delete(state.visitedScopes, scope)
 
 	parentCtx := EvalContext{
-		File:  scope.File,
-		Scope: parentScopePath(scope.Path),
+		File:      scope.File,
+		Scope:     parentScopePath(scope.Path),
+		ScopeNode: scope.Parent,
 	}
 	// Traverse parents right-to-left so rightmost mixins take precedence per Scala linearization.
 	for i := len(scope.Parents) - 1; i >= 0; i-- {
@@ -672,8 +705,18 @@ func (t *SymbolTable) lookupViaImports(
 	}
 
 	importCtx := EvalContext{
-		File:  file,
-		Scope: scope.Path,
+		File:      file,
+		Scope:     scope.Path,
+		ScopeNode: scope,
+	}
+
+	resolveImportTarget := func(imp ImportSpec, targetName string) (*Symbol, bool) {
+		targetParts := append(append([]string(nil), imp.Prefix...), targetName)
+		if imp.Rooted {
+			return t.walkScopePath(t.RootScope, targetParts, kind, state)
+		}
+
+		return t.resolveQualified(importCtx, targetParts, kind, state)
 	}
 
 	// Check explicit selectors first (later imports shadow earlier ones).
@@ -688,8 +731,7 @@ func (t *SymbolTable) lookupViaImports(
 			continue
 		}
 		state.activeImports[key] = true
-		targetParts := append(append([]string(nil), imp.Prefix...), origName)
-		sym, ok := t.resolveQualified(importCtx, targetParts, kind, state)
+		sym, ok := resolveImportTarget(imp, origName)
 		delete(state.activeImports, key)
 		if ok {
 			return sym, true
@@ -710,8 +752,7 @@ func (t *SymbolTable) lookupViaImports(
 			continue
 		}
 		state.activeImports[key] = true
-		targetParts := append(append([]string(nil), imp.Prefix...), name)
-		sym, ok := t.resolveQualified(importCtx, targetParts, kind, state)
+		sym, ok := resolveImportTarget(imp, name)
 		delete(state.activeImports, key)
 		if ok {
 			return sym, true
@@ -808,15 +849,13 @@ func (t *SymbolTable) resolveSettingAlias(
 	seen[sym.ID] = true
 	defer delete(seen, sym.ID)
 
-	nextCtx := EvalContext{
-		File:  sym.File,
-		Scope: sym.Scope,
-	}
-
-	return t.resolveSettingAlias(nextCtx, sym.ExprNode, seen, depth+1)
+	return t.resolveSettingAlias(sym.EvalContext(), sym.ExprNode, seen, depth+1)
 }
 
 func stripSbtKeysPrefix(parts []string) (string, bool) {
+	if len(parts) > 1 && parts[0] == "_root_" {
+		parts = parts[1:]
+	}
 	if len(parts) == 2 && (parts[0] == "sbt" || parts[0] == "Keys") {
 		return parts[1], true
 	}
@@ -853,26 +892,35 @@ func extractFieldPath(node *treesitter.Node, src []byte) ([]string, bool) {
 	}
 }
 
-func scopeChain(fileScope *ScopeNode, scopePath []string) []*ScopeNode {
+func scopeChain(fileScope *ScopeNode, ctx EvalContext) []*ScopeNode {
+	if ctx.ScopeNode != nil {
+		var rev []*ScopeNode
+		for cur := ctx.ScopeNode; cur != nil; cur = cur.Parent {
+			rev = append(rev, cur)
+			if cur == fileScope {
+				break
+			}
+		}
+		if len(rev) > 0 && rev[len(rev)-1] == fileScope {
+			for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+				rev[i], rev[j] = rev[j], rev[i]
+			}
+
+			return rev
+		}
+	}
+
 	chain := []*ScopeNode{fileScope}
 	cur := fileScope
-	for i, seg := range scopePath {
-		obj, hasObj := cur.Objects[seg]
-		typ, hasTyp := cur.Types[seg]
-		if !hasObj && !hasTyp {
-			break
-		}
-		if hasTyp && i == len(scopePath)-1 {
-			chain = append(chain, typ)
-		}
-		if hasObj {
+	for _, seg := range ctx.Scope {
+		if obj, ok := cur.Objects[seg]; ok {
 			chain = append(chain, obj)
 			cur = obj
-		} else {
-			if i < len(scopePath)-1 {
-				chain = append(chain, typ)
-			}
+		} else if typ, ok := cur.Types[seg]; ok {
+			chain = append(chain, typ)
 			cur = typ
+		} else {
+			break
 		}
 	}
 
@@ -985,7 +1033,9 @@ func parseImportDeclaration(node *treesitter.Node, src []byte) []ImportSpec {
 		if len(curPath) == 0 && !curWildcard && len(curSelected) == 0 && len(curExcluded) == 0 {
 			return
 		}
-		if len(curPath) > 1 && curPath[0] == "_root_" {
+		rooted := false
+		if len(curPath) > 0 && curPath[0] == "_root_" {
+			rooted = true
 			curPath = curPath[1:]
 		}
 
@@ -998,6 +1048,7 @@ func parseImportDeclaration(node *treesitter.Node, src []byte) []ImportSpec {
 			}
 			specs = append(specs, ImportSpec{
 				Prefix:   append([]string(nil), curPath...),
+				Rooted:   rooted,
 				Wildcard: curWildcard,
 				Selected: curSelected,
 				Excluded: curExcluded,
@@ -1006,6 +1057,13 @@ func parseImportDeclaration(node *treesitter.Node, src []byte) []ImportSpec {
 			last := curPath[len(curPath)-1]
 			specs = append(specs, ImportSpec{
 				Prefix:   append([]string(nil), curPath[:len(curPath)-1]...),
+				Rooted:   rooted,
+				Selected: map[string]string{last: last},
+			})
+		} else if rooted && len(curPath) == 1 {
+			last := curPath[0]
+			specs = append(specs, ImportSpec{
+				Rooted:   true,
 				Selected: map[string]string{last: last},
 			})
 		}
