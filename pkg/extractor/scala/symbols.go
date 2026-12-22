@@ -448,12 +448,49 @@ func (t *SymbolTable) indexObjectDefinition(
 	}
 
 	isTypeDef := node.Kind() == "trait_definition" || node.Kind() == "class_definition"
-	if isTypeDef {
+	isPackageObj := node.Kind() == "package_object"
+	var bodyGlobalTarget *ScopeNode
+
+	switch {
+	case isTypeDef:
 		parentScope.Types[name] = objScope
 		if globalTarget != nil {
 			globalTarget.Types[name] = objScope
 		}
-	} else {
+	case isPackageObj:
+		parentScope.Objects[name] = objScope
+		sym := &Symbol{
+			ID:        makeSymbolID(pf, nameNode, name),
+			Name:      name,
+			Kind:      SymbolObject,
+			File:      pf,
+			Scope:     append([]string(nil), parentPath...),
+			ScopeNode: parentScope,
+			Object:    objScope,
+		}
+		parentScope.Symbols[name] = sym
+
+		if globalTarget != nil {
+			sharedPkg, exists := globalTarget.Objects[name]
+			if !exists {
+				pkgPath := append(append([]string(nil), globalTarget.Path...), name)
+				sharedPkg = newScopeNode(name, pkgPath, pf)
+				sharedPkg.Parent = globalTarget
+				globalTarget.Objects[name] = sharedPkg
+			}
+			if len(objScope.Parents) > 0 {
+				if sharedPkg.File == nil {
+					sharedPkg.File = pf
+				}
+				sharedPkg.Parents = append(sharedPkg.Parents, objScope.Parents...)
+			}
+			if objScope.IsAutoPlugin {
+				sharedPkg.IsAutoPlugin = true
+			}
+			objScope.Package = append([]string(nil), sharedPkg.Path...)
+			bodyGlobalTarget = sharedPkg
+		}
+	default:
 		parentScope.Objects[name] = objScope
 		sym := &Symbol{
 			ID:        makeSymbolID(pf, nameNode, name),
@@ -474,7 +511,7 @@ func (t *SymbolTable) indexObjectDefinition(
 
 	body := node.ChildByFieldName("body")
 	if body != nil && !isErrorOrMissing(body) {
-		t.indexContainerChildren(pf, body, objScope, nil, childPath)
+		t.indexContainerChildren(pf, body, objScope, bodyGlobalTarget, childPath)
 	}
 
 	if !isTypeDef && parentScope.IsAutoPlugin && name == "autoImport" {

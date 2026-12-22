@@ -1020,3 +1020,100 @@ object KeyAliases {
 		})
 	}
 }
+
+func TestSymbolTablePackageObjectMerging(t *testing.T) {
+	t.Parallel()
+
+	depsFile := scala.SourceFile{
+		Path: "project/Deps.scala",
+		Content: []byte(`
+package catalog
+object Deps {
+  val version = "1"
+}
+`),
+	}
+	baseFile := scala.SourceFile{
+		Path: "project/Base.scala",
+		Content: []byte(`
+package shared
+trait PkgBase {
+  val inherited = "3"
+}
+object Helper {
+  val fromImport = "4"
+}
+`),
+	}
+	pkgObjFile := scala.SourceFile{
+		Path: "project/package.scala",
+		Content: []byte(`
+import shared.{Helper, PkgBase}
+package object catalog extends PkgBase {
+  val other = "2"
+  val importedRef = Helper.fromImport
+  val siblingRef = Deps.version
+}
+`),
+	}
+
+	orders := []struct {
+		name  string
+		files []scala.SourceFile
+	}{
+		{name: "sibling before package object", files: []scala.SourceFile{baseFile, depsFile, pkgObjFile}},
+		{name: "package object before sibling", files: []scala.SourceFile{baseFile, pkgObjFile, depsFile}},
+	}
+
+	for _, tc := range orders {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			parsed, table := mustBuildTable(t,
+				[]scala.SourceFile{
+					{
+						Path:    "build.sbt",
+						Content: []byte("import catalog._\nval v = Deps.version\n"),
+					},
+				},
+				tc.files,
+			)
+
+			ctx := table.FileContext(parsed.SbtFiles[0])
+
+			verSym, ok := table.ResolveQualified(ctx, []string{"catalog", "Deps", "version"})
+			require.True(t, ok)
+			assert.Equal(t, `"1"`, symbolExprText(verSym))
+
+			otherSym, ok := table.ResolveQualified(ctx, []string{"catalog", "other"})
+			require.True(t, ok)
+			assert.Equal(t, `"2"`, symbolExprText(otherSym))
+
+			inheritedSym, ok := table.ResolveQualified(ctx, []string{"catalog", "inherited"})
+			require.True(t, ok)
+			assert.Equal(t, `"3"`, symbolExprText(inheritedSym))
+
+			// Wildcard import of catalog sees both package-object members and sibling objects.
+			importedOther, ok := table.Resolve(ctx, "other")
+			require.True(t, ok)
+			assert.Equal(t, `"2"`, symbolExprText(importedOther))
+
+			importedDepsVer, ok := table.ResolveQualified(ctx, []string{"Deps", "version"})
+			require.True(t, ok)
+			assert.Equal(t, `"1"`, symbolExprText(importedDepsVer))
+
+			// Defining EvalContext for symbols inside package object preserves file imports and sibling package visibility.
+			importedRefSym, ok := table.ResolveQualified(ctx, []string{"catalog", "importedRef"})
+			require.True(t, ok)
+			fromImportSym, ok := table.ResolveQualified(importedRefSym.EvalContext(), []string{"Helper", "fromImport"})
+			require.True(t, ok)
+			assert.Equal(t, `"4"`, symbolExprText(fromImportSym))
+
+			siblingRefSym, ok := table.ResolveQualified(ctx, []string{"catalog", "siblingRef"})
+			require.True(t, ok)
+			siblingDepsVer, ok := table.ResolveQualified(siblingRefSym.EvalContext(), []string{"Deps", "version"})
+			require.True(t, ok)
+			assert.Equal(t, `"1"`, symbolExprText(siblingDepsVer))
+		})
+	}
+}
