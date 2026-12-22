@@ -7,11 +7,13 @@ import (
 	treesitter "github.com/tree-sitter/go-tree-sitter"
 )
 
-// EvalContext describes the file and enclosing lexical scope in which an AST expression is resolved.
+// EvalContext describes the file, enclosing lexical scope, and local variable bindings
+// in which an AST expression is resolved or evaluated.
 type EvalContext struct {
 	File      *ParsedFile
 	Scope     []string
 	ScopeNode *ScopeNode
+	Env       map[string]Value
 }
 
 // SymbolKind classifies an indexed Scala/sbt symbol.
