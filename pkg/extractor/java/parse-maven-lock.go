@@ -199,6 +199,18 @@ func (c mavenCoordinates) isExact() bool {
 	return c.groupID != "" && c.artifactID != "" && c.version != "" && !c.isDynamicVersion
 }
 
+// hasPlaceholder reports whether a coordinate still holds a ${property} that could not be resolved, or an @property@
+// left for Maven resource filtering, as in template poms. Neither can appear in a real coordinate.
+func (c mavenCoordinates) hasPlaceholder() bool {
+	for _, value := range []string{c.groupID, c.artifactID, c.version} {
+		if strings.Contains(value, "${") || strings.Contains(value, "@") {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (mld MavenLockDependency) resolveCoordinates(lockfile MavenLockFile, context extractor.ScanContext) mavenCoordinates {
 	groupID, groupIDPosition := mld.ResolveGroupID(lockfile, context)
 	artifactID, artifactPosition := mld.ResolveArtifactID(lockfile, context)
@@ -301,6 +313,53 @@ DecodingLoop:
 	return nil
 }
 
+// defaultPluginGroupID is the groupId Maven uses for a <plugin> declared without one.
+const defaultPluginGroupID = "org.apache.maven.plugins"
+
+func (pluginHolder *MavenLockPluginHolder) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) error {
+DecodingLoop:
+	for {
+		lineStart, columnStart := decoder.InputPos()
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		switch elem := token.(type) {
+		case xml.StartElement:
+			plugin := MavenLockPlugin{}
+			if err := decoder.DecodeElement(&plugin, &elem); err != nil {
+				return err
+			}
+			lineEnd, columnEnd := decoder.InputPos()
+
+			dependency := MavenLockDependency{
+				GroupID:    plugin.GroupID,
+				ArtifactID: plugin.ArtifactID,
+				Version:    plugin.Version,
+			}
+			// Only plugins have a default groupId; an extension without one is invalid and won't resolve.
+			if elem.Name.Local == "plugin" && strings.TrimSpace(dependency.GroupID.Value) == "" {
+				dependency.GroupID = models.StringWithPosition{Value: defaultPluginGroupID}
+			}
+			dependency.SetLineStart(lineStart)
+			dependency.SetColumnStart(columnStart)
+			dependency.SetLineEnd(lineEnd)
+			dependency.SetColumnEnd(columnEnd)
+			pluginHolder.Plugins = append(pluginHolder.Plugins, MavenLockBuildPlugin{
+				Plugin:       dependency,
+				Dependencies: plugin.Dependencies.Dependencies,
+				NotInherited: strings.EqualFold(strings.TrimSpace(plugin.Inherited), "false"),
+			})
+		case xml.EndElement:
+			if elem.Name == start.Name {
+				break DecodingLoop
+			}
+		}
+	}
+
+	return nil
+}
+
 func (e MavenLockExtractor) ShouldExtract(path string) bool {
 	return filepath.Base(path) == models.MavenFilePath.String()
 }
@@ -354,8 +413,35 @@ func (e MavenLockExtractor) mergeLockfiles(childLockfile *MavenLockFile, parentL
 	// We add child dependency at the end, this way they will override the parent ones during transformation to a map
 	parentLockfile.Dependencies.Dependencies = append(parentLockfile.Dependencies.Dependencies, childLockfile.Dependencies.Dependencies...)
 	parentLockfile.ManagedDependencies.Dependencies = append(parentLockfile.ManagedDependencies.Dependencies, childLockfile.ManagedDependencies.Dependencies...)
+	// Build plugins and extensions are inherited the same way, parent first so that the child's win, except the parent's
+	// that are not inherited.
+	parentLockfile.BuildPlugins = mergePluginHolders(parentLockfile.BuildPlugins, childLockfile.BuildPlugins)
+	parentLockfile.ManagedBuildPlugins = mergePluginHolders(parentLockfile.ManagedBuildPlugins, childLockfile.ManagedBuildPlugins)
+	parentLockfile.BuildExtensions = mergePluginHolders(parentLockfile.BuildExtensions, childLockfile.BuildExtensions)
 
 	return parentLockfile
+}
+
+func mergePluginHolders(parent MavenLockPluginHolder, child MavenLockPluginHolder) MavenLockPluginHolder {
+	// The parent's holder lists its ancestors' declarations first, and the last declaration of a plugin is the one
+	// that applies. When it is not inherited, none of the plugin's declarations reach the child.
+	notInherited := map[string]bool{}
+	for _, plugin := range parent.Plugins {
+		notInherited[pluginKey(plugin)] = plugin.NotInherited
+	}
+	plugins := make([]MavenLockBuildPlugin, 0, len(parent.Plugins)+len(child.Plugins))
+	for _, plugin := range parent.Plugins {
+		if !notInherited[pluginKey(plugin)] {
+			plugins = append(plugins, plugin)
+		}
+	}
+
+	return MavenLockPluginHolder{Plugins: append(plugins, child.Plugins...)}
+}
+
+// pluginKey identifies a plugin by its groupId and artifactId as written in the pom.
+func pluginKey(plugin MavenLockBuildPlugin) string {
+	return strings.TrimSpace(plugin.Plugin.GroupID.Value) + ":" + strings.TrimSpace(plugin.Plugin.ArtifactID.Value)
 }
 
 func (e MavenLockExtractor) enrichDependencies(path string, dependencies []MavenLockDependency) MavenLockDependencyHolder {
@@ -375,6 +461,17 @@ func (e MavenLockExtractor) enrichDependencies(path string, dependencies []Maven
 	}
 
 	return MavenLockDependencyHolder{Dependencies: result}
+}
+
+func (e MavenLockExtractor) enrichPlugins(path string, holder MavenLockPluginHolder) MavenLockPluginHolder {
+	plugins := make([]MavenLockBuildPlugin, len(holder.Plugins))
+	for index, plugin := range holder.Plugins {
+		plugin.Plugin = e.enrichDependencies(path, []MavenLockDependency{plugin.Plugin}).Dependencies[0]
+		plugin.Dependencies = e.enrichDependencies(path, plugin.Dependencies).Dependencies
+		plugins[index] = plugin
+	}
+
+	return MavenLockPluginHolder{Plugins: plugins}
 }
 
 func (e MavenLockExtractor) enrichProperties(path string, properties map[string]MavenLockProperty) MavenLockProperties {
@@ -457,6 +554,9 @@ func (e MavenLockExtractor) decodeMavenFile(f extractor.DepFile, depth int, visi
 	parsedLockfile.Properties = e.enrichProperties(f.Path(), parsedLockfile.Properties.m)
 	parsedLockfile.Dependencies = e.enrichDependencies(f.Path(), parsedLockfile.Dependencies.Dependencies)
 	parsedLockfile.ManagedDependencies = e.enrichDependencies(f.Path(), parsedLockfile.ManagedDependencies.Dependencies)
+	parsedLockfile.BuildPlugins = e.enrichPlugins(f.Path(), parsedLockfile.BuildPlugins)
+	parsedLockfile.ManagedBuildPlugins = e.enrichPlugins(f.Path(), parsedLockfile.ManagedBuildPlugins)
+	parsedLockfile.BuildExtensions = e.enrichPlugins(f.Path(), parsedLockfile.BuildExtensions)
 	if parsedLockfile.Parent == (MavenLockParent{}) {
 		return parsedLockfile, nil
 	}
@@ -519,6 +619,9 @@ func (e MavenLockExtractor) decodeMavenFile(f extractor.DepFile, depth int, visi
 	parentLockfile.Properties = e.enrichProperties(f.Path(), parentLockfile.Properties.m)
 	parentLockfile.Dependencies = e.enrichDependencies(parentFilePath, parentLockfile.Dependencies.Dependencies)
 	parentLockfile.ManagedDependencies = e.enrichDependencies(parentFilePath, parentLockfile.ManagedDependencies.Dependencies)
+	parentLockfile.BuildPlugins = e.enrichPlugins(parentFilePath, parentLockfile.BuildPlugins)
+	parentLockfile.ManagedBuildPlugins = e.enrichPlugins(parentFilePath, parentLockfile.ManagedBuildPlugins)
+	parentLockfile.BuildExtensions = e.enrichPlugins(parentFilePath, parentLockfile.BuildExtensions)
 
 	// Once everything is decoded and enriched, merge them together
 	return e.mergeLockfiles(parsedLockfile, parentLockfile), nil
@@ -620,7 +723,171 @@ func (e MavenLockExtractor) Extract(f extractor.DepFile, context extractor.ScanC
 		}
 	}
 
-	return append(slices.Collect(maps.Values(details)), slices.Collect(maps.Values(constraints))...), nil
+	packages := append(slices.Collect(maps.Values(details)), slices.Collect(maps.Values(constraints))...)
+
+	for _, buildPackage := range e.buildPackages(*parsedLockfile, context) {
+		// A library that is also a project dependency at the same version is already reported, and it isn't build-only.
+		if dependency, ok := details[buildPackage.Name]; ok && dependency.Version == buildPackage.Version {
+			continue
+		}
+		packages = append(packages, buildPackage)
+	}
+
+	return packages, nil
+}
+
+// buildPackages returns the plugins and extensions of the <build> section and the libraries they add to the plugin
+// classpath, tagged with the build group. Maven only runs them to build the project. As Maven does, the declarations of
+// a plugin (parent first) are merged before <pluginManagement> fills what they leave out: the last declared version
+// wins, even when it is not exact, and the dependencies are merged by library. A plugin that still has no exact
+// version is skipped, as Maven then picks it from its own defaults or a range, and the version can't be told from the
+// pom; the same goes for a dependency. Each plugin has its own classpath, so the same library can be reported at
+// several versions.
+func (e MavenLockExtractor) buildPackages(lockfile MavenLockFile, context extractor.ScanContext) []extractor.PackageDetails {
+	// The managed plugins are merged the same way, parent first.
+	managed := mergeBuildPlugins(lockfile.ManagedBuildPlugins.Plugins, lockfile, context)
+	managedByName := map[string]*mergedBuildPlugin{}
+	for _, plugin := range managed {
+		managedByName[plugin.coordinates.name()] = plugin
+	}
+
+	var result []extractor.PackageDetails
+	reported := map[string]bool{}
+	emit := func(dependency MavenLockDependency, coordinates mavenCoordinates) {
+		if !coordinates.isExact() || coordinates.hasPlaceholder() || reported[coordinates.name()+"@"+coordinates.version] {
+			return
+		}
+		// The same library at the same version is reported once, at its first declaration.
+		reported[coordinates.name()+"@"+coordinates.version] = true
+		if strings.TrimSpace(dependency.GroupID.Value) == defaultPluginGroupID && !dependency.GroupID.IsStartSet() {
+			// The default groupId is not written in the pom.
+			coordinates.namespaceAt = nil
+		}
+		result = append(result, extractor.PackageDetails{
+			Name:              coordinates.name(),
+			Version:           coordinates.version,
+			Ecosystem:         models.EcosystemMaven,
+			BlockLocation:     coordinates.block,
+			LocationRole:      models.LocationRoleManifest,
+			NameLocation:      &coordinates.nameAt,
+			NamespaceLocation: coordinates.namespaceAt,
+			VersionLocation:   &coordinates.versionAt,
+			PackageManager:    mavenPackageManager,
+			IsDirect:          true,
+			DepGroups:         []string{string(models.DepGroupBuild)},
+		})
+	}
+
+	emitPlugins := func(plugins []*mergedBuildPlugin, useManagement bool) {
+		for _, plugin := range plugins {
+			coordinates := plugin.coordinates
+			dependencies := plugin.dependencies
+			if management, ok := managedByName[coordinates.name()]; ok && useManagement {
+				if coordinates.version == "" {
+					coordinates.version = management.coordinates.version
+					coordinates.isDynamicVersion = management.coordinates.isDynamicVersion
+					coordinates.versionAt = management.coordinates.versionAt
+				}
+				// Managed dependencies only add the libraries the declarations don't list.
+				dependencies = dependencies.withMissing(management.dependencies)
+			}
+			emit(plugin.declaration, coordinates)
+			for _, name := range dependencies.names {
+				dependency := dependencies.byName[name]
+				emit(dependency.declaration, dependency.coordinates)
+			}
+		}
+	}
+
+	// Plugins and extensions are merged apart: the same artifact can be declared as both, at different versions.
+	emitPlugins(mergeBuildPlugins(lockfile.BuildPlugins.Plugins, lockfile, context), true)
+	emitPlugins(mergeBuildPlugins(lockfile.BuildExtensions.Plugins, lockfile, context), false)
+
+	return result
+}
+
+// mergedBuildPlugin is the result of merging every declaration of a plugin: declaration is the last one, which gives
+// the block and name positions, and coordinates carries the last declared version.
+type mergedBuildPlugin struct {
+	declaration  MavenLockDependency
+	coordinates  mavenCoordinates
+	dependencies mergedPluginDependencies
+}
+
+type mergedPluginDependency struct {
+	declaration MavenLockDependency
+	coordinates mavenCoordinates
+}
+
+// mergedPluginDependencies holds the dependencies of a plugin by key, the last declaration winning, with the keys in
+// the order they were first declared. As in Maven, the key is the library name with its type and classifier, so that
+// e.g. a library and its natives-linux classifier are kept apart.
+type mergedPluginDependencies struct {
+	names  []string
+	byName map[string]mergedPluginDependency
+}
+
+func (d *mergedPluginDependencies) set(dependency mergedPluginDependency) {
+	dependencyType := strings.TrimSpace(dependency.declaration.Type)
+	if dependencyType == "" {
+		dependencyType = "jar"
+	}
+	name := dependency.coordinates.name() + ":" + dependencyType + ":" + strings.TrimSpace(dependency.declaration.Classifier)
+	if d.byName == nil {
+		d.byName = map[string]mergedPluginDependency{}
+	}
+	if _, ok := d.byName[name]; !ok {
+		d.names = append(d.names, name)
+	}
+	d.byName[name] = dependency
+}
+
+// withMissing returns the dependencies followed by the ones of other that they don't list.
+func (d *mergedPluginDependencies) withMissing(other mergedPluginDependencies) mergedPluginDependencies {
+	result := mergedPluginDependencies{}
+	for _, name := range d.names {
+		result.set(d.byName[name])
+	}
+	for _, name := range other.names {
+		if _, ok := d.byName[name]; !ok {
+			result.set(other.byName[name])
+		}
+	}
+
+	return result
+}
+
+// mergeBuildPlugins merges the declarations of each plugin, which are listed parent first, and returns the plugins in
+// the order they were first declared.
+func mergeBuildPlugins(plugins []MavenLockBuildPlugin, lockfile MavenLockFile, context extractor.ScanContext) []*mergedBuildPlugin {
+	var merged []*mergedBuildPlugin
+	byName := map[string]*mergedBuildPlugin{}
+	for _, plugin := range plugins {
+		coordinates := plugin.Plugin.resolveCoordinates(lockfile, context)
+		current, ok := byName[coordinates.name()]
+		if !ok {
+			current = &mergedBuildPlugin{}
+			byName[coordinates.name()] = current
+			merged = append(merged, current)
+		}
+		previous := current.coordinates
+		current.declaration = plugin.Plugin
+		current.coordinates = coordinates
+		if coordinates.version == "" && ok {
+			// A redeclaration without a version keeps the inherited one, exact or not.
+			current.coordinates.version = previous.version
+			current.coordinates.isDynamicVersion = previous.isDynamicVersion
+			current.coordinates.versionAt = previous.versionAt
+		}
+		for _, dependency := range plugin.Dependencies {
+			current.dependencies.set(mergedPluginDependency{
+				declaration: dependency,
+				coordinates: dependency.resolveCoordinates(lockfile, context),
+			})
+		}
+	}
+
+	return merged
 }
 
 func (e MavenLockExtractor) GetArtifact(f extractor.DepFile, context extractor.ScanContext) (*models.ScannedArtifact, error) {

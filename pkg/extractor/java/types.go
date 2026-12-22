@@ -92,6 +92,8 @@ type MavenLockDependency struct {
 	ArtifactID models.StringWithPosition `xml:"artifactId"`
 	Version    models.StringWithPosition `xml:"version"`
 	Scope      string                    `xml:"scope"`
+	Type       string                    `xml:"type"`
+	Classifier string                    `xml:"classifier"`
 	Exclusions []MavenLockExclusion      `xml:"exclusions>exclusion"`
 	SourceFile string
 	// InheritanceDepth is 0 for an entry of the decoded pom, 1 for one of its parent, and so on.
@@ -117,6 +119,29 @@ type MavenLockDependencyHolder struct {
 	Dependencies []MavenLockDependency `xml:"dependency"`
 }
 
+// MavenLockPlugin is a <plugin> of <build><plugins> or <build><pluginManagement>, or an <extension> of
+// <build><extensions>, with the libraries it adds to the plugin classpath.
+type MavenLockPlugin struct {
+	GroupID      models.StringWithPosition `xml:"groupId"`
+	ArtifactID   models.StringWithPosition `xml:"artifactId"`
+	Version      models.StringWithPosition `xml:"version"`
+	Inherited    string                    `xml:"inherited"`
+	Dependencies MavenLockDependencyHolder `xml:"dependencies"`
+}
+
+// MavenLockBuildPlugin is a plugin or an extension as a dependency with its block position, with the <dependencies> it
+// declares. NotInherited is set by <inherited>false</inherited>: the plugin then only applies to the pom declaring it.
+type MavenLockBuildPlugin struct {
+	Plugin       MavenLockDependency
+	Dependencies []MavenLockDependency
+	NotInherited bool
+}
+
+// MavenLockPluginHolder holds the plugins or extensions of a <build> section.
+type MavenLockPluginHolder struct {
+	Plugins []MavenLockBuildPlugin
+}
+
 type MavenLockFile struct {
 	XMLName                  xml.Name                  `xml:"project"`
 	Parent                   MavenLockParent           `xml:"parent"`
@@ -127,6 +152,9 @@ type MavenLockFile struct {
 	Properties               MavenLockProperties       `xml:"properties"`
 	Dependencies             MavenLockDependencyHolder `xml:"dependencies"`
 	ManagedDependencies      MavenLockDependencyHolder `xml:"dependencyManagement>dependencies"`
+	BuildPlugins             MavenLockPluginHolder     `xml:"build>plugins"`
+	ManagedBuildPlugins      MavenLockPluginHolder     `xml:"build>pluginManagement>plugins"`
+	BuildExtensions          MavenLockPluginHolder     `xml:"build>extensions"`
 	MainSourceFile           string
 	ProjectVersionSourceFile string
 	// RemoteParentBlock is the <parent> element, in the repository, declaring the first parent downloaded from Maven central.

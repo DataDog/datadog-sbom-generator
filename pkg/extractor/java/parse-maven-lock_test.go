@@ -3034,3 +3034,438 @@ func filePos(filename string, lineStart, lineEnd, colStart, colEnd int) models.F
 		Filename: filename,
 	}
 }
+
+// Build plugins, extensions and plugin dependencies are reported in the build group. A plugin without a groupId uses
+// org.apache.maven.plugins, one without a version takes it from pluginManagement and is skipped if it has none there,
+// a plugin dependency that is also a project dependency at the same version is only reported once, and a library used
+// by two plugins at different versions, or an artifact declared as an extension and as a plugin, is reported at both.
+func TestParseMavenLock_WithBuildPlugins(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	path := filepath.Join(dir, filepath.FromSlash("../fixtures/maven/with-build-plugins.xml"))
+	packages, err := java.ParseMavenLock(path)
+	if err != nil {
+		t.Errorf("Got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.apache.maven:maven-artifact",
+			Version:        "1.0.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 7, End: 11},
+				Column:   models.Position{Start: 5, End: 18},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 9, End: 9},
+				Column:   models.Position{Start: 19, End: 33},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 8, End: 8},
+				Column:   models.Position{Start: 16, End: 32},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 10, End: 10},
+				Column:   models.Position{Start: 16, End: 21},
+				Filename: path,
+			},
+			IsDirect: true,
+		},
+		{
+			Name:           "kr.motd.maven:os-maven-plugin",
+			Version:        "1.7.1",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 16, End: 20},
+				Column:   models.Position{Start: 7, End: 19},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 18, End: 18},
+				Column:   models.Position{Start: 21, End: 36},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 17, End: 17},
+				Column:   models.Position{Start: 18, End: 31},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 19, End: 19},
+				Column:   models.Position{Start: 18, End: 23},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+		{
+			Name:           "org.apache.maven.plugins:maven-surefire-plugin",
+			Version:        "3.5.2",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 31, End: 33},
+				Column:   models.Position{Start: 7, End: 16},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 32, End: 32},
+				Column:   models.Position{Start: 21, End: 42},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 3, End: 3},
+				Column:   models.Position{Start: 23, End: 28},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+		{
+			Name:           "org.codehaus.mojo:exec-maven-plugin",
+			Version:        "3.5.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 34, End: 45},
+				Column:   models.Position{Start: 7, End: 16},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 36, End: 36},
+				Column:   models.Position{Start: 21, End: 38},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 35, End: 35},
+				Column:   models.Position{Start: 18, End: 35},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 37, End: 37},
+				Column:   models.Position{Start: 18, End: 23},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+		{
+			Name:           "org.ow2.asm:asm",
+			Version:        "9.7.1",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 39, End: 43},
+				Column:   models.Position{Start: 11, End: 24},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 41, End: 41},
+				Column:   models.Position{Start: 25, End: 28},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 40, End: 40},
+				Column:   models.Position{Start: 22, End: 33},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 42, End: 42},
+				Column:   models.Position{Start: 22, End: 27},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+		{
+			Name:           "org.example:example-maven-plugin",
+			Version:        "1.0.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 50, End: 66},
+				Column:   models.Position{Start: 7, End: 16},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 52, End: 52},
+				Column:   models.Position{Start: 21, End: 41},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 51, End: 51},
+				Column:   models.Position{Start: 18, End: 29},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 53, End: 53},
+				Column:   models.Position{Start: 18, End: 23},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+		{
+			// Each plugin has its own classpath, so asm is reported at both versions.
+			Name:           "org.ow2.asm:asm",
+			Version:        "9.6",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 60, End: 64},
+				Column:   models.Position{Start: 11, End: 24},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 62, End: 62},
+				Column:   models.Position{Start: 25, End: 28},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 61, End: 61},
+				Column:   models.Position{Start: 22, End: 33},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 63, End: 63},
+				Column:   models.Position{Start: 22, End: 25},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+		{
+			// Declared both as an extension (1.7.1) and as a plugin: both are reported.
+			Name:           "kr.motd.maven:os-maven-plugin",
+			Version:        "1.6.2",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 67, End: 84},
+				Column:   models.Position{Start: 7, End: 16},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 69, End: 69},
+				Column:   models.Position{Start: 21, End: 36},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 68, End: 68},
+				Column:   models.Position{Start: 18, End: 31},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 70, End: 70},
+				Column:   models.Position{Start: 18, End: 23},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+		{
+			// The same library with and without a classifier are two dependencies of the plugin.
+			Name:           "org.lwjgl:lwjgl",
+			Version:        "3.3.3",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 72, End: 76},
+				Column:   models.Position{Start: 11, End: 24},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 74, End: 74},
+				Column:   models.Position{Start: 25, End: 30},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 73, End: 73},
+				Column:   models.Position{Start: 22, End: 31},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 75, End: 75},
+				Column:   models.Position{Start: 22, End: 27},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+		{
+			// The natives-linux classifier.
+			Name:           "org.lwjgl:lwjgl",
+			Version:        "3.3.4",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 77, End: 82},
+				Column:   models.Position{Start: 11, End: 24},
+				Filename: path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 79, End: 79},
+				Column:   models.Position{Start: 25, End: 30},
+				Filename: path,
+			},
+			NamespaceLocation: &models.FilePosition{
+				Line:     models.Position{Start: 78, End: 78},
+				Column:   models.Position{Start: 22, End: 31},
+				Filename: path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 80, End: 80},
+				Column:   models.Position{Start: 22, End: 27},
+				Filename: path,
+			},
+			DepGroups: []string{"build"},
+			IsDirect:  true,
+		},
+	})
+}
+
+// Build plugins and plugin management are inherited from the parent, and the child's declarations win. A plugin
+// redeclared without a version keeps the inherited one over the child's plugin management, and a plugin that is not
+// inherited only applies to the parent. A range in the child, in a declaration (maven-jar-plugin) or in plugin
+// management (maven-failsafe-plugin), replaces the parent's exact version, so the plugin is not reported. The
+// dependencies of a managed plugin apply to the active plugin, whose own or inherited dependencies override them. A
+// range in the parent (maven-install-plugin) still applies to a child redeclaration without a version, over the
+// parent's managed exact version.
+func TestMavenLock_WithParentBuildPlugins(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+
+	childPath := filepath.FromSlash(filepath.Join(dir, "../fixtures/maven/children/with-parent-build-plugins.xml"))
+	packages, err := java.ParseMavenLock(childPath)
+	require.NoError(t, err)
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			// The parent's explicit version wins over the child's pluginManagement (3.14.0).
+			Name:           "org.apache.maven.plugins:maven-compiler-plugin",
+			Version:        "3.11.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			// Declared on the parent's compiler plugin: the child's redeclaration keeps it over the managed 9.7.1.
+			Name:           "org.ow2.asm:asm",
+			Version:        "9.8",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			// The active compiler plugin's own dependency overrides the managed one (2.15.0).
+			Name:           "org.codehaus.plexus:plexus-compiler-api",
+			Version:        "2.16.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			// Version from the parent's pluginManagement.
+			Name:           "org.apache.maven.plugins:maven-surefire-plugin",
+			Version:        "3.5.2",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			// The child's declaration overrides the parent's 3.5.0.
+			Name:           "org.codehaus.mojo:exec-maven-plugin",
+			Version:        "3.5.1",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			Name:           "org.jacoco:jacoco-maven-plugin",
+			Version:        "0.8.12",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+	})
+}
+
+// A parent that redeclares a plugin with <inherited>false</inherited> also hides the grandparent's declaration of it,
+// with its dependencies, from the child.
+func TestMavenLock_WithGrandparentBuildPluginNotInheritedByParent(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+
+	childPath := filepath.FromSlash(filepath.Join(dir, "../fixtures/maven/three-level-build-plugins/pom.xml"))
+	packages, err := java.ParseMavenLock(childPath)
+	require.NoError(t, err)
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.jacoco:jacoco-maven-plugin",
+			Version:        "0.8.12",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+	})
+}
+
+func TestParseMavenLock_BuildPluginsWithPlaceholders(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+
+	path := filepath.FromSlash(filepath.Join(dir, "../fixtures/maven/build-plugins-with-placeholders.xml"))
+	packages, err := java.ParseMavenLock(path)
+	require.NoError(t, err)
+
+	// Coordinates holding an unresolved ${property} or an @property@ left for resource filtering are not reported.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.ow2.asm:asm-util",
+			Version:        "9.7.1",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			Name:           "org.codehaus.mojo:exec-maven-plugin",
+			Version:        "3.5.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+	})
+}

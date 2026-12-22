@@ -75,15 +75,15 @@ func (sys Ecosystem) IsDevGroup(groups []string) bool {
 	return false
 }
 
-// isMavenDevGroup defines whether the dependency is only present in tests or on the Gradle build script
-// classpath for the maven ecosystem (Maven and Gradle).
+// isMavenDevGroup defines whether the dependency is only present in tests, in the Maven build (plugins, extensions and
+// their dependencies) or on the Gradle build script classpath for the maven ecosystem (Maven and Gradle).
 func (sys Ecosystem) isMavenDevGroup(groups []string) bool {
 	if len(groups) == 0 {
 		return false
 	}
 
 	for _, g := range groups {
-		if !strings.HasPrefix(g, "test") && g != gradleBuildscriptClasspathGroup {
+		if !strings.HasPrefix(g, "test") && g != gradleBuildscriptClasspathGroup && g != string(DepGroupBuild) {
 			return false
 		}
 	}
