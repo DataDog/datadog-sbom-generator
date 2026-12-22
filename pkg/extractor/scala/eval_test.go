@@ -791,3 +791,122 @@ object Outer {
 	require.True(t, ok)
 	assert.Equal(t, "root-setting", settingVal)
 }
+
+func TestEvalQualifiedMemberNamedValuePrecedesValueUnwrap(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+val scalaVersion = "2.13.15"
+val memberVal = Versions.value
+val memberList = Versions.ListHolder.value
+val settingUnwrap = Def.setting("3.3.3").value
+val taskUnwrap = Def.task("3.3.4").value
+val keyUnwrap = scalaVersion.value
+`),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Versions.scala",
+				Content: []byte(`
+object Versions {
+  val value = "2.13.14"
+  object ListHolder {
+    val value = Seq("a", "b")
+  }
+}
+`),
+			},
+		},
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+	eval := scala.NewEvaluator(table)
+
+	got, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "memberVal"))
+	require.True(t, ok)
+	assert.Equal(t, "2.13.14", got)
+
+	bound, ok := eval.ResolveExpr(ctx, findValExprNode(t, sbt, "memberVal"))
+	require.True(t, ok)
+	assert.Equal(t, "project/Versions.scala", bound.File.Path)
+	boundStr, ok := eval.EvalString(bound.Context(), bound.Node)
+	require.True(t, ok)
+	assert.Equal(t, "2.13.14", boundStr)
+
+	items, ok := eval.ExpandSeq(ctx, findValExprNode(t, sbt, "memberList"))
+	require.True(t, ok)
+	require.Len(t, items, 2)
+	e0, ok := eval.EvalString(items[0].Context(), items[0].Node)
+	require.True(t, ok)
+	assert.Equal(t, "a", e0)
+	e1, ok := eval.EvalString(items[1].Context(), items[1].Node)
+	require.True(t, ok)
+	assert.Equal(t, "b", e1)
+
+	// Sbt .value unwrapping continues to work when no qualified member named "value" exists.
+	for name, want := range map[string]string{
+		"settingUnwrap": "3.3.3",
+		"taskUnwrap":    "3.3.4",
+		"keyUnwrap":     "2.13.15",
+	} {
+		v, vok := eval.EvalString(ctx, findValExprNode(t, sbt, name))
+		require.True(t, vok, "expected %s to resolve", name)
+		assert.Equal(t, want, v)
+	}
+}
+
+func TestEvalLocalVarBindingsAreUnresolved(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+val v = "outer"
+val a = "outer-a"
+
+val mutatedVar = {
+  var v = "1.0"
+  v = "2.0"
+  v
+}
+val conditionallyMutatedVar = {
+  var v = "1.0"
+  if (flag) v = "2.0"
+  v
+}
+val tupleMutatedVar = {
+  var (a, b) = ("1.0", "2.0")
+  a = "3.0"
+  a
+}
+val localValStillResolves = {
+  val v = "local-val"
+  v
+}
+`),
+			},
+		},
+		nil,
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+	eval := scala.NewEvaluator(table)
+
+	for _, name := range []string{"mutatedVar", "conditionallyMutatedVar", "tupleMutatedVar"} {
+		v := eval.Eval(ctx, findValExprNode(t, sbt, name))
+		assert.False(t, v.IsResolved(), "expected mutable var %s to be unresolved", name)
+	}
+
+	got, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "localValStillResolves"))
+	require.True(t, ok)
+	assert.Equal(t, "local-val", got)
+}

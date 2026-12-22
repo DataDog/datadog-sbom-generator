@@ -334,12 +334,22 @@ func (e *Evaluator) prepareBlock(ctx EvalContext, node *treesitter.Node, state *
 			return EvalContext{}, nil, false
 		}
 		switch child.Kind() {
-		case "val_definition", "var_definition":
+		case "val_definition":
 			if !envCloned {
 				blockCtx.Env = cloneEnv(ctx.Env)
 				envCloned = true
 			}
 			e.bindLocalVal(blockCtx, child, state)
+
+			continue
+		case "var_definition":
+			if !envCloned {
+				blockCtx.Env = cloneEnv(ctx.Env)
+				envCloned = true
+			}
+			// Conservatively mark mutable local vars unresolved so later assignments
+			// (including conditional ones) cannot leave a stale initializer value.
+			bindPatternUnresolved(blockCtx, child.ChildByFieldName("pattern"))
 
 			continue
 		case "function_definition", "def_definition", "object_definition", "class_definition", "trait_definition":
@@ -603,13 +613,9 @@ func (e *Evaluator) evalFieldExpression(ctx EvalContext, node *treesitter.Node, 
 		return Value{Kind: ValueList}
 	}
 
-	// Handle .value unwrapping (Def.setting / sbt setting .value).
-	if field == "value" {
-		return e.eval(ctx, recv, state)
-	}
-
-	// Try resolving as a qualified symbol path (e.g. V.cats, Dependencies.Compile.config),
+	// Try resolving as a qualified symbol path (e.g. V.cats, Versions.value),
 	// unless the leading identifier is shadowed by a local variable in ctx.Env.
+	// Checked before .value unwrapping so real members named "value" resolve first.
 	if e.table != nil {
 		if parts, ok := extractFieldPath(node, ctx.File.Source); ok {
 			if !isShadowedByEnv(ctx.Env, parts[0]) {
@@ -618,6 +624,11 @@ func (e *Evaluator) evalFieldExpression(ctx EvalContext, node *treesitter.Node, 
 				}
 			}
 		}
+	}
+
+	// Handle .value unwrapping (Def.setting / sbt setting .value).
+	if field == "value" {
+		return e.eval(ctx, recv, state)
 	}
 
 	// Zero-arg postfix methods on resolved values.
@@ -1115,13 +1126,6 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 
 		return boundExprFromCtx(ctx, node), true
 	case "field_expression":
-		recv := node.ChildByFieldName("value")
-		fieldNode := node.ChildByFieldName("field")
-		if !isErrorOrMissing(recv) && !isErrorOrMissing(fieldNode) {
-			if unquoteIdentifier(fieldNode.Utf8Text(ctx.File.Source)) == "value" {
-				return e.resolveExpr(ctx, recv, state)
-			}
-		}
 		if e.table != nil {
 			if parts, ok := extractFieldPath(node, ctx.File.Source); ok {
 				if !isShadowedByEnv(ctx.Env, parts[0]) {
@@ -1129,6 +1133,13 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 						return e.resolveSymbolExpr(sym, nil, ctx, state)
 					}
 				}
+			}
+		}
+		recv := node.ChildByFieldName("value")
+		fieldNode := node.ChildByFieldName("field")
+		if !isErrorOrMissing(recv) && !isErrorOrMissing(fieldNode) {
+			if unquoteIdentifier(fieldNode.Utf8Text(ctx.File.Source)) == "value" {
+				return e.resolveExpr(ctx, recv, state)
 			}
 		}
 
