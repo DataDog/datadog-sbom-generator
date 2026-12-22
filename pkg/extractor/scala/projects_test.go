@@ -105,6 +105,53 @@ lazy val fromFactory = mkProject("factory-id", "modules/factory")
 		assert.False(t, ok)
 	})
 
+	t.Run("factory parameter with same name as caller project val and nested factories", func(t *testing.T) {
+		t.Parallel()
+
+		_, factoryTable := mustBuildTable(t,
+			[]scala.SourceFile{
+				{
+					Path: "build.sbt",
+					Content: []byte(`
+lazy val base = project.settings(scalaVersion := "2.12.19")
+
+def mk(base: Project) = base
+def inner(p: Project) = p.settings(crossScalaVersions := Seq("2.13.14", "3.3.3"))
+def outer(base: Project) = inner(base.settings(scalaVersion := "2.13.14"))
+
+lazy val child = mk(base).withId("child").in(file("child"))
+lazy val nested = outer(base).in(file("nested"))
+`),
+				},
+			},
+			nil,
+		)
+
+		child, ok := factoryTable.Subproject("child")
+		require.True(t, ok)
+		assert.Equal(t, "child", child.Name)
+		assert.Equal(t, "child", child.ID)
+		assert.Equal(t, "child", child.Dir)
+
+		nested, ok := factoryTable.Subproject("nested")
+		require.True(t, ok)
+		assert.Equal(t, "nested", nested.Dir)
+
+		factoryEval := scala.NewEvaluator(factoryTable)
+
+		sv, ok := factoryEval.ScalaVersion("child")
+		require.True(t, ok)
+		assert.Equal(t, "2.12.19", sv)
+
+		sv, ok = factoryEval.ScalaVersion("nested")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", sv)
+
+		cross, ok := factoryEval.CrossScalaVersions("nested")
+		require.True(t, ok)
+		assert.Equal(t, []string{"2.13.14", "3.3.3"}, cross)
+	})
+
 	eval := scala.NewEvaluator(table)
 	t.Run("inherited settings from project alias and factory", func(t *testing.T) {
 		t.Parallel()

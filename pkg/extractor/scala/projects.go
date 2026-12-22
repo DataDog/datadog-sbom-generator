@@ -201,6 +201,11 @@ func (t *SymbolTable) tryIndexSubproject(ctx EvalContext, node *treesitter.Node,
 	return sp
 }
 
+type boundParamExpr struct {
+	expr   BoundExpr
+	params map[string]boundParamExpr
+}
+
 type peeledProject struct {
 	idExpr   BoundExpr
 	dirExpr  BoundExpr
@@ -211,7 +216,7 @@ func (t *SymbolTable) peelProjectExpr(
 	ctx EvalContext,
 	node *treesitter.Node,
 	eval *Evaluator,
-	paramExprs map[string]BoundExpr,
+	paramExprs map[string]boundParamExpr,
 	seen map[string]bool,
 	depth int,
 ) (peeledProject, bool) {
@@ -379,13 +384,24 @@ func (t *SymbolTable) peelProjectExpr(
 				return peeledProject{}, false
 			}
 
-			// Substitute parameter references inside a project factory body.
+			// Substitute parameter references inside a project factory body using the
+			// caller's parameter environment and incremented depth so same-named caller
+			// arguments (e.g. def mk(base: Project) = base; mk(base)) never loop.
 			if len(parts) == 1 && len(paramExprs) > 0 {
-				if bound, exists := paramExprs[parts[0]]; exists && bound.Node != nil {
-					curCtx = bound.Context()
-					cur = bound.Node
+				if bound, exists := paramExprs[parts[0]]; exists && bound.expr.Node != nil {
+					base, matched := t.peelProjectExpr(bound.expr.Context(), bound.expr.Node, eval, bound.params, seen, depth+1)
+					if !matched {
+						return peeledProject{}, false
+					}
+					if idExpr.Node == nil {
+						idExpr = base.idExpr
+					}
+					if dirExpr.Node == nil {
+						dirExpr = base.dirExpr
+					}
+					baseSettings = base.settings
 
-					continue
+					return finalizePeeledProject(idExpr, dirExpr, baseSettings, settingsGroups), true
 				}
 			}
 
@@ -436,12 +452,12 @@ func (t *SymbolTable) peelProjectFactory(
 	sym *Symbol,
 	args []*treesitter.Node,
 	eval *Evaluator,
-	callerParamExprs map[string]BoundExpr,
+	callerParamExprs map[string]boundParamExpr,
 	seen map[string]bool,
 	depth int,
 ) (peeledProject, bool) {
 	boundEnv := make(map[string]Value, len(sym.Params))
-	childParamExprs := make(map[string]BoundExpr, len(sym.Params))
+	childParamExprs := make(map[string]boundParamExpr, len(sym.Params))
 
 	paramIndexByName := make(map[string]int, len(sym.Params))
 	for i, p := range sym.Params {
@@ -475,9 +491,9 @@ func (t *SymbolTable) peelProjectFactory(
 			posIdx = idx + 1
 		}
 
-		be := substituteParamExpr(callerCtx, exprNode, callerParamExprs)
-		childParamExprs[paramName] = be
-		if v := eval.Eval(be.Context(), be.Node); v.IsResolved() {
+		boundArg := bindCallerParamExpr(callerCtx, exprNode, callerParamExprs)
+		childParamExprs[paramName] = boundArg
+		if v := eval.Eval(boundArg.expr.Context(), boundArg.expr.Node); v.IsResolved() {
 			boundEnv[paramName] = v
 		}
 	}
@@ -488,7 +504,7 @@ func (t *SymbolTable) peelProjectFactory(
 			continue
 		}
 		defCtx := symbolEvalContext(sym, boundEnv)
-		childParamExprs[p.Name] = boundExprFromCtx(defCtx, p.DefaultNode)
+		childParamExprs[p.Name] = boundParamExpr{expr: boundExprFromCtx(defCtx, p.DefaultNode)}
 		if v := eval.Eval(defCtx, p.DefaultNode); v.IsResolved() {
 			boundEnv[p.Name] = v
 		}
@@ -524,18 +540,25 @@ func finalizePeeledProject(
 	}
 }
 
-func substituteParamExpr(ctx EvalContext, node *treesitter.Node, paramExprs map[string]BoundExpr) BoundExpr {
+func bindCallerParamExpr(ctx EvalContext, node *treesitter.Node, paramExprs map[string]boundParamExpr) boundParamExpr {
 	if len(paramExprs) > 0 {
 		unwrapped := unwrapParens(node)
 		if !isErrorOrMissing(unwrapped) && unwrapped.Kind() == "identifier" {
 			name := unquoteIdentifier(unwrapped.Utf8Text(ctx.File.Source))
-			if bound, ok := paramExprs[name]; ok && bound.Node != nil {
+			if bound, ok := paramExprs[name]; ok && bound.expr.Node != nil {
 				return bound
 			}
 		}
 	}
 
-	return boundExprFromCtx(ctx, node)
+	return boundParamExpr{
+		expr:   boundExprFromCtx(ctx, node),
+		params: paramExprs,
+	}
+}
+
+func substituteParamExpr(ctx EvalContext, node *treesitter.Node, paramExprs map[string]boundParamExpr) BoundExpr {
+	return bindCallerParamExpr(ctx, node, paramExprs).expr
 }
 
 func extractProjectConstructorArgs(args []*treesitter.Node, src []byte) (*treesitter.Node, *treesitter.Node) {
