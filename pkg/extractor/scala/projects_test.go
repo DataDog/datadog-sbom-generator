@@ -181,19 +181,61 @@ lazy val plain = (project in file("plain"))
 
 		v, ok = idx.ScalaVersion("svc")
 		require.True(t, ok)
-		assert.Equal(t, "2.12.20", v)
+		assert.Equal(t, "2.13.14", v)
+		assert.Equal(t, []string{"2.13.14", "3.3.3", "2.12.20"}, idx.CrossScalaVersions("svc"))
 	})
 
-	t.Run("nested ThisBuild inside subproject settings and dynamic degradation", func(t *testing.T) {
+	t.Run("crossScalaVersions append preserves delegated versions until replacement", func(t *testing.T) {
 		t.Parallel()
 
 		build := parseTestBuild(t, nil, map[string]string{
 			"build.sbt": `
+ThisBuild / crossScalaVersions := Seq("2.13.14")
+lazy val appended = (project in file("appended")).settings(
+  crossScalaVersions ++= Seq("3.3.3"),
+  crossScalaVersions += "3.3.4"
+)
+lazy val replaced = (project in file("replaced")).settings(
+  crossScalaVersions := Seq("3.3.3")
+)
+lazy val cleared = (project in file("cleared")).settings(
+  crossScalaVersions := Nil
+)
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		assert.Equal(t, []string{"2.13.14", "3.3.3", "3.3.4"}, idx.CrossScalaVersions("appended"))
+		assert.Equal(t, []string{"3.3.3"}, idx.CrossScalaVersions("replaced"))
+		assert.Nil(t, idx.CrossScalaVersions("cleared"))
+	})
+
+	t.Run("nested ThisBuild and unresolved overrides do not retain stale constants", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / crossScalaVersions := Seq("2.13.14")
 lazy val root = (project in file(".")).settings(
   ThisBuild / scalaVersion := "2.13.14"
 )
 lazy val dynamic = (project in file("dyn")).settings(
   scalaVersion := if (true) "3.3.3" else "2.13.14"
+)
+lazy val shadowedVer = (project in file("shadow-ver")).settings(
+  scalaVersion := "2.12.20",
+  scalaVersion := unknownFn()
+)
+lazy val shadowedCrossReplace = (project in file("shadow-cross-replace")).settings(
+  crossScalaVersions := Seq("2.12.20"),
+  crossScalaVersions := unknownSeq()
+)
+lazy val shadowedCrossAppend = (project in file("shadow-cross-append")).settings(
+  crossScalaVersions := Seq("2.12.20"),
+  crossScalaVersions += unknownFn()
+)
+lazy val shadowedCrossDelegated = (project in file("shadow-cross-delegated")).settings(
+  crossScalaVersions ++= unknownSeq()
 )
 `,
 		})
@@ -203,10 +245,15 @@ lazy val dynamic = (project in file("dyn")).settings(
 		require.True(t, ok)
 		assert.Equal(t, "2.13.14", v)
 
-		// Dynamic subproject setting degrades to inherited ThisBuild.
-		v, ok = idx.ScalaVersion("dynamic")
-		require.True(t, ok)
-		assert.Equal(t, "2.13.14", v)
+		// Unresolved subproject overrides shadow earlier static values and inherited defaults.
+		for _, name := range []string{"dynamic", "shadowedVer"} {
+			v, ok = idx.ScalaVersion(name)
+			assert.False(t, ok, "expected %s scalaVersion to be unresolved", name)
+			assert.Empty(t, v)
+		}
+		for _, name := range []string{"shadowedCrossReplace", "shadowedCrossAppend", "shadowedCrossDelegated"} {
+			assert.Nil(t, idx.CrossScalaVersions(name), "expected %s crossScalaVersions to be unresolved", name)
+		}
 	})
 
 	t.Run("missing or fully dynamic versions degrade cleanly", func(t *testing.T) {

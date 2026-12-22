@@ -17,10 +17,13 @@ type Subproject struct {
 }
 
 type versionScope struct {
-	scalaVersion       string
-	hasScalaVersion    bool
-	crossScalaVersions []string
-	hasCrossVersions   bool
+	scalaVersion    string
+	hasScalaVersion bool
+
+	crossVersions   []string
+	crossReplaced   bool
+	crossAppended   bool
+	crossUnresolved bool
 }
 
 // ProjectIndex holds discovered sbt subprojects and scoped scalaVersion / crossScalaVersions values.
@@ -91,22 +94,37 @@ func (p *ProjectIndex) Subproject(name string) (Subproject, bool) {
 
 // CrossScalaVersions resolves crossScalaVersions for project using sbt precedence:
 // subproject -> (root if Dir == "." or project == "") -> ThisBuild -> Global.
+// Append operators (+=/++=) preserve delegated values from broader scopes until a scope sets :=.
 func (p *ProjectIndex) CrossScalaVersions(project string) []string {
 	if p == nil {
 		return nil
 	}
-	for _, s := range p.scopeChain(project) {
-		if s == nil || !s.hasCrossVersions {
+	chain := p.scopeChain(project)
+	layers := make([][]string, 0, len(chain))
+	for _, s := range chain {
+		if s == nil || (!s.crossReplaced && !s.crossAppended) {
 			continue
 		}
-		if len(s.crossScalaVersions) == 0 {
+		if s.crossUnresolved {
 			return nil
 		}
-
-		return append([]string(nil), s.crossScalaVersions...)
+		layers = append(layers, s.crossVersions)
+		if s.crossReplaced {
+			break
+		}
+	}
+	if len(layers) == 0 {
+		return nil
+	}
+	var out []string
+	for i := len(layers) - 1; i >= 0; i-- {
+		out = append(out, layers[i]...)
+	}
+	if len(out) == 0 {
+		return nil
 	}
 
-	return nil
+	return out
 }
 
 // ScalaVersion resolves scalaVersion for project using sbt precedence:
@@ -117,9 +135,14 @@ func (p *ProjectIndex) ScalaVersion(project string) (string, bool) {
 		return "", false
 	}
 	for _, s := range p.scopeChain(project) {
-		if s != nil && s.hasScalaVersion && s.scalaVersion != "" {
-			return s.scalaVersion, true
+		if s == nil || !s.hasScalaVersion {
+			continue
 		}
+		if s.scalaVersion == "" {
+			return "", false
+		}
+
+		return s.scalaVersion, true
 	}
 	if cross := p.CrossScalaVersions(project); len(cross) > 0 && cross[0] != "" {
 		return cross[0], true
@@ -484,25 +507,44 @@ func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope) {
 	switch key {
 	case "scalaVersion":
 		if op == ":=" {
+			target.hasScalaVersion = true
 			if v, resolved := p.eval.EvalString(ref.File, ref.Scope, rhs); resolved && v != "" {
-				target.scalaVersion, target.hasScalaVersion = v, true
+				target.scalaVersion = v
+			} else {
+				target.scalaVersion = ""
 			}
 		}
 	case "crossScalaVersions":
 		switch op {
 		case ":=":
+			target.crossReplaced = true
+			target.crossAppended = false
 			if vs, resolved := p.eval.EvalStringSeq(ref.File, ref.Scope, rhs); resolved {
-				target.crossScalaVersions, target.hasCrossVersions = vs, true
+				target.crossVersions = vs
+				target.crossUnresolved = false
+			} else {
+				target.crossVersions = nil
+				target.crossUnresolved = true
 			}
 		case "++=":
+			target.crossAppended = true
 			if vs, resolved := p.eval.EvalStringSeq(ref.File, ref.Scope, rhs); resolved {
-				target.crossScalaVersions = append(target.crossScalaVersions, vs...)
-				target.hasCrossVersions = true
+				if !target.crossUnresolved {
+					target.crossVersions = append(target.crossVersions, vs...)
+				}
+			} else {
+				target.crossVersions = nil
+				target.crossUnresolved = true
 			}
 		case "+=":
+			target.crossAppended = true
 			if v, resolved := p.eval.EvalString(ref.File, ref.Scope, rhs); resolved && v != "" {
-				target.crossScalaVersions = append(target.crossScalaVersions, v)
-				target.hasCrossVersions = true
+				if !target.crossUnresolved {
+					target.crossVersions = append(target.crossVersions, v)
+				}
+			} else {
+				target.crossVersions = nil
+				target.crossUnresolved = true
 			}
 		}
 	}
