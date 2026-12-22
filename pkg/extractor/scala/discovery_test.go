@@ -157,6 +157,32 @@ func TestDiscoverBuildRoots(t *testing.T) {
 		require.Len(t, roots, 1)
 		assert.Equal(t, filepath.Join(dir, filepath.FromSlash("samples/standalone")), roots[0].Dir)
 	})
+
+	t.Run("rejects meta-build when traversal starts inside enclosing project/ subtree", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeTestFiles(t, dir, map[string]string{
+			"repo/build.sbt":                        `name := "root"`,
+			"repo/project/build.sbt":                `name := "meta"`,
+			"repo/project/project/build.properties": "sbt.version=1.10.7\n",
+			"standalone/project/build.sbt":          `name := "repo-literally-named-project"`,
+		})
+
+		metaRoots, err := scala.DiscoverBuildRoots(filepath.Join(dir, filepath.FromSlash("repo/project")))
+		require.NoError(t, err)
+		assert.Empty(t, metaRoots)
+
+		metaMetaRoots, err := scala.DiscoverBuildRoots(filepath.Join(dir, filepath.FromSlash("repo/project/project")))
+		require.NoError(t, err)
+		assert.Empty(t, metaMetaRoots)
+
+		standaloneDir := filepath.Join(dir, filepath.FromSlash("standalone/project"))
+		standaloneRoots, err := scala.DiscoverBuildRoots(standaloneDir)
+		require.NoError(t, err)
+		require.Len(t, standaloneRoots, 1)
+		assert.Equal(t, standaloneDir, standaloneRoots[0].Dir)
+	})
 }
 
 func TestIsBuildRootTrigger(t *testing.T) {

@@ -139,6 +139,9 @@ func DiscoverBuildRoots(rootDir string) ([]BuildRoot, error) {
 		if !d.IsDir() {
 			return nil
 		}
+		if path == cleanRoot && isInsideMetaBuild(path) {
+			return filepath.SkipDir
+		}
 		if path != cleanRoot && d.Name() == ".git" {
 			return filepath.SkipDir
 		}
