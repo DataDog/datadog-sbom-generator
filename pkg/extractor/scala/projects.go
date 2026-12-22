@@ -158,18 +158,14 @@ func (p *ProjectIndex) expandSettings(expr ExprRef, depth int, visiting map[*Bin
 		if (node.Kind() == "identifier" && stripBackticks(node.Utf8Text(expr.File.Source)) == "Nil") || isSeqEmpty(node, expr.File.Source) {
 			return nil
 		}
-		if p.eval != nil && p.eval.symbols != nil {
-			if parts, ok := extractFieldPath(node, expr.File.Source); ok {
-				if b, found := p.eval.symbols.ResolveQualified(expr.File, expr.Scope, parts); found {
-					if visiting[b] {
-						return nil
-					}
-					visiting[b] = true
-					defer delete(visiting, b)
-
-					return p.expandSettings(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, depth+1, visiting)
-				}
+		if b, ok := p.eval.resolveRef(expr.File, expr.Scope, node); ok {
+			if visiting[b] {
+				return nil
 			}
+			visiting[b] = true
+			defer delete(visiting, b)
+
+			return p.expandSettings(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, depth+1, visiting)
 		}
 	case "generic_function":
 		if isSeqEmpty(node.ChildByFieldName("function"), expr.File.Source) {

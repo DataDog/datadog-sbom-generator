@@ -76,7 +76,6 @@ func (st *SymbolTable) Resolve(file *ParsedFile, scope string, name string) (*Bi
 	if st == nil || name == "" {
 		return nil, false
 	}
-
 	for cur := st.Containers[scope]; cur != nil; cur = st.Containers[cur.Parent] {
 		if b, ok := st.lookupMember(cur, name); ok {
 			return b, true
@@ -85,7 +84,6 @@ func (st *SymbolTable) Resolve(file *ParsedFile, scope string, name string) (*Bi
 			return b, true
 		}
 	}
-
 	fs := st.Files[file]
 	if fs == nil {
 		return nil, false
@@ -115,7 +113,6 @@ func (st *SymbolTable) ResolveQualified(file *ParsedFile, scope string, parts []
 	if len(cleaned) == 1 {
 		return st.Resolve(file, scope, cleaned[0])
 	}
-
 	c := st.resolveContainerPath(file, scope, cleaned[:len(cleaned)-1], make(map[string]bool))
 	if c == nil {
 		return nil, false
@@ -128,10 +125,7 @@ func (st *SymbolTable) indexFile(pf *ParsedFile) {
 	if pf == nil || pf.RootNode() == nil {
 		return
 	}
-	fs := &FileScope{
-		Bindings:   make(map[string]*Binding),
-		Containers: make(map[string]*Container),
-	}
+	fs := &FileScope{Bindings: make(map[string]*Binding), Containers: make(map[string]*Container)}
 	st.Files[pf] = fs
 	st.indexStatements(pf, fs, pf.RootNode(), "", nil)
 }
@@ -170,12 +164,10 @@ func (st *SymbolTable) indexStatements(pf *ParsedFile, fs *FileScope, block *tre
 }
 
 func (st *SymbolTable) indexValDefinition(pf *ParsedFile, fs *FileScope, node *treesitter.Node, parent *Container) {
-	valNode := node.ChildByFieldName("value")
-	pattern := node.ChildByFieldName("pattern")
+	valNode, pattern := node.ChildByFieldName("value"), node.ChildByFieldName("pattern")
 	if valNode == nil || pattern == nil {
 		return
 	}
-
 	var names []string
 	switch pattern.Kind() {
 	case "identifier":
@@ -193,18 +185,12 @@ func (st *SymbolTable) indexValDefinition(pf *ParsedFile, fs *FileScope, node *t
 	default:
 		return
 	}
-
-	scope := ""
+	scope, dst := "", fs.Bindings
 	if parent != nil {
-		scope = parent.FQN
+		scope, dst = parent.FQN, parent.Bindings
 	}
 	for _, name := range names {
-		b := &Binding{Name: name, ValueNode: valNode, File: pf, Scope: scope}
-		if parent != nil {
-			parent.Bindings[name] = b
-		} else {
-			fs.Bindings[name] = b
-		}
+		dst[name] = &Binding{Name: name, ValueNode: valNode, File: pf, Scope: scope}
 	}
 }
 
@@ -217,14 +203,10 @@ func (st *SymbolTable) indexContainer(pf *ParsedFile, fs *FileScope, node *trees
 	if name == "" {
 		return
 	}
-
-	parentFQN := ""
-	fqn := joinFQN(pkg, name)
+	parentFQN, fqn := "", joinFQN(pkg, name)
 	if parent != nil {
-		parentFQN = parent.FQN
-		fqn = joinFQN(parentFQN, name)
+		parentFQN, fqn = parent.FQN, joinFQN(parent.FQN, name)
 	}
-
 	c, exists := st.Containers[fqn]
 	if !exists {
 		c = &Container{
@@ -240,7 +222,6 @@ func (st *SymbolTable) indexContainer(pf *ParsedFile, fs *FileScope, node *trees
 			}
 		}
 	}
-
 	if parent != nil {
 		parent.Children[name] = c
 	} else {
@@ -275,13 +256,9 @@ func (st *SymbolTable) walkHierarchy(c *Container, visited map[*Container]bool, 
 func (st *SymbolTable) lookupMember(c *Container, name string) (*Binding, bool) {
 	var found *Binding
 	st.walkHierarchy(c, make(map[*Container]bool), func(cur *Container) bool {
-		if b, ok := cur.Bindings[name]; ok {
-			found = b
+		found = cur.Bindings[name]
 
-			return true
-		}
-
-		return false
+		return found != nil
 	})
 
 	return found, found != nil
@@ -290,13 +267,9 @@ func (st *SymbolTable) lookupMember(c *Container, name string) (*Binding, bool) 
 func (st *SymbolTable) lookupChildContainer(c *Container, name string) *Container {
 	var found *Container
 	st.walkHierarchy(c, make(map[*Container]bool), func(cur *Container) bool {
-		if child, ok := cur.Children[name]; ok {
-			found = child
+		found = cur.Children[name]
 
-			return true
-		}
-
-		return false
+		return found != nil
 	})
 
 	return found
@@ -327,11 +300,10 @@ func (st *SymbolTable) resolveContainerPath(file *ParsedFile, scope string, part
 		return nil
 	}
 	full := strings.Join(parts, ".")
-	visitKey := scope + "|" + full
-	if visited[visitKey] {
+	if visited[scope+"|"+full] {
 		return nil
 	}
-	visited[visitKey] = true
+	visited[scope+"|"+full] = true
 
 	if c, ok := st.Containers[full]; ok {
 		return c
@@ -435,7 +407,7 @@ func extractQualifiedName(node *treesitter.Node, src []byte) string {
 
 func parseImportDeclaration(node *treesitter.Node, src []byte) []ImportEntry {
 	var entries []ImportEntry
-	var clause []*treesitter.Node
+	clause := make([]*treesitter.Node, 0, node.NamedChildCount())
 	for i := range node.ChildCount() {
 		c := node.Child(i)
 		if c == nil {
@@ -518,13 +490,11 @@ func parseImportClause(nodes []*treesitter.Node, src []byte) []ImportEntry {
 }
 
 func parseRenamedSelector(qual string, node *treesitter.Node, src []byte) (ImportEntry, bool) {
-	nameNode := node.ChildByFieldName("name")
-	aliasNode := node.ChildByFieldName("alias")
+	nameNode, aliasNode := node.ChildByFieldName("name"), node.ChildByFieldName("alias")
 	if qual == "" || nameNode == nil || aliasNode == nil || aliasNode.Kind() == "wildcard" {
 		return ImportEntry{}, false
 	}
-	member := stripBackticks(nameNode.Utf8Text(src))
-	alias := stripBackticks(aliasNode.Utf8Text(src))
+	member, alias := stripBackticks(nameNode.Utf8Text(src)), stripBackticks(aliasNode.Utf8Text(src))
 	if member == "" || alias == "" || alias == "_" {
 		return ImportEntry{}, false
 	}
@@ -532,9 +502,7 @@ func parseRenamedSelector(qual string, node *treesitter.Node, src []byte) (Impor
 	return ImportEntry{Qualifier: qual, Member: member, Alias: alias}, true
 }
 
-func stripBackticks(s string) string {
-	return strings.Trim(s, "`")
-}
+func stripBackticks(s string) string { return strings.Trim(s, "`") }
 
 func joinFQN(prefix string, name string) string {
 	if prefix == "" {

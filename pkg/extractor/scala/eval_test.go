@@ -10,10 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func evalValString(t *testing.T, projectFiles map[string]string, sbtSrc string, valName string) (string, bool) {
+func evalValString(t *testing.T, sbtSrc string, valName string) (string, bool) {
 	t.Helper()
 
-	build := parseTestBuild(t, projectFiles, map[string]string{"build.sbt": sbtSrc})
+	build := parseTestBuild(t, nil, map[string]string{"build.sbt": sbtSrc})
 	st := scala.NewSymbolTable(build)
 	eval := scala.NewEvaluator(st)
 	sbt := build.SbtFiles[0]
@@ -23,10 +23,10 @@ func evalValString(t *testing.T, projectFiles map[string]string, sbtSrc string, 
 	return eval.EvalString(b.File, b.Scope, b.ValueNode)
 }
 
-func evalValStringSeq(t *testing.T, projectFiles map[string]string, sbtSrc string, valName string) ([]string, bool) {
+func evalValStringSeq(t *testing.T, sbtSrc string, valName string) ([]string, bool) {
 	t.Helper()
 
-	build := parseTestBuild(t, projectFiles, map[string]string{"build.sbt": sbtSrc})
+	build := parseTestBuild(t, nil, map[string]string{"build.sbt": sbtSrc})
 	st := scala.NewSymbolTable(build)
 	eval := scala.NewEvaluator(st)
 	sbt := build.SbtFiles[0]
@@ -176,11 +176,11 @@ val b = a
 val seqA = seqB ++ Seq("x")
 val seqB = seqA ++ Seq("y")
 `
-		_, ok := evalValString(t, nil, sbt, "self")
+		_, ok := evalValString(t, sbt, "self")
 		assert.False(t, ok)
-		_, ok = evalValString(t, nil, sbt, "a")
+		_, ok = evalValString(t, sbt, "a")
 		assert.False(t, ok)
-		_, ok = evalValStringSeq(t, nil, sbt, "seqA")
+		_, ok = evalValStringSeq(t, sbt, "seqA")
 		assert.False(t, ok)
 	})
 
@@ -192,7 +192,7 @@ val seqB = seqA ++ Seq("y")
 		for i := 1; i <= 40; i++ {
 			fmt.Fprintf(&sb, "val v%d = v%d\n", i, i-1)
 		}
-		_, ok := evalValString(t, nil, sb.String(), "v40")
+		_, ok := evalValString(t, sb.String(), "v40")
 		assert.False(t, ok)
 	})
 
@@ -210,11 +210,11 @@ val multiBlock = { val tmp = "1"; tmp }
 val badSeq = Seq("2.13.14", doesNotExist)
 `
 		for _, name := range []string{"ifExpr", "matchExpr", "unknownRef", "badInterp", "rawInterp", "mapExpr", "multiBlock"} {
-			got, ok := evalValString(t, nil, sbt, name)
+			got, ok := evalValString(t, sbt, name)
 			assert.False(t, ok, "expected %s to be unresolved", name)
 			assert.Empty(t, got)
 		}
-		gotSeq, ok := evalValStringSeq(t, nil, sbt, "badSeq")
+		gotSeq, ok := evalValStringSeq(t, sbt, "badSeq")
 		assert.False(t, ok)
 		assert.Nil(t, gotSeq)
 	})
