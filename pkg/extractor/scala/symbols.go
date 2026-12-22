@@ -179,8 +179,8 @@ type SymbolTable struct {
 	AutoImports       []*ScopeNode
 	SbtFiles          []*ParsedFile
 	ProjectScalaFiles []*ParsedFile
-	Settings    []SettingAssignment
-	subprojects map[string]*SubprojectSpec
+	Settings          []SettingAssignment
+	subprojects       map[string]*SubprojectSpec
 }
 
 var knownSettingKeys = map[string]struct{}{

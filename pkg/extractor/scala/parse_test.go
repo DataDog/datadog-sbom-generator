@@ -125,6 +125,6 @@ func TestParseBuildRootMissingFile(t *testing.T) {
 	}
 
 	parsed, err := scala.ParseBuildRoot(root)
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.Nil(t, parsed)
 }

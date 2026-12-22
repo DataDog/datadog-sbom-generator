@@ -432,7 +432,7 @@ func (e *Evaluator) evalInterpolatedString(ctx EvalContext, node *treesitter.Nod
 				} else {
 					b.WriteString("false")
 				}
-			default:
+			case ValueUnresolved, ValueList:
 				return Value{}
 			}
 		}
