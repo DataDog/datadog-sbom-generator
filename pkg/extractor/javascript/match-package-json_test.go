@@ -368,3 +368,84 @@ func TestPackageJSONMatcher_Match_WorkspaceOrderIsDeterministic(t *testing.T) {
 		})
 	}
 }
+
+func TestPackageJSONMatcher_Match_RootDependencySharedWithWorkspace(t *testing.T) {
+	t.Parallel()
+
+	// The root package.json and workspace-1 declare semver in "dependencies", workspace-2 in "devDependencies".
+	// Each declaration keeps its own location: the root one used to move to workspace-1.
+	const dir = "../fixtures/package-json/workspace-root-and-member-same-lib/"
+	tests := []struct {
+		lockfile string
+		parse    func(string) ([]extractor.PackageDetails, error)
+	}{
+		{lockfile: "yarn.lock", parse: javascript.ParseYarnLock},
+		{lockfile: "package-lock.json", parse: javascript.ParseNpmLock},
+		{lockfile: "pnpm-lock.yaml", parse: javascript.ParsePnpmLock},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.lockfile, func(t *testing.T) {
+			t.Parallel()
+
+			packages, err := tt.parse(dir + tt.lockfile)
+			if err != nil {
+				t.Fatalf("Got unexpected error: %v", err)
+			}
+
+			sourceFile, err := extractor.OpenLocalDepFile(dir + "package.json")
+			if err != nil {
+				t.Fatalf("Got unexpected error: %v", err)
+			}
+
+			err = packageJSONMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+			if err != nil {
+				t.Fatalf("Got unexpected error: %v", err)
+			}
+
+			root := filepath.Dir(sourceFile.Path())
+			expectedGroups := map[string]string{
+				"package.json":             "prod",
+				"workspace-1/package.json": "prod",
+				"workspace-2/package.json": "dev",
+			}
+			var files []string
+			for _, pkg := range packages {
+				assert.Equal(t, models.LocationRoleManifest, pkg.LocationRole)
+				file, err := filepath.Rel(root, pkg.BlockLocation.Filename)
+				if err != nil {
+					t.Fatalf("Got unexpected error: %v", err)
+				}
+				file = filepath.ToSlash(file)
+				files = append(files, file)
+				assert.Contains(t, pkg.DepGroups, expectedGroups[file], file)
+			}
+
+			assert.ElementsMatch(t, []string{"package.json", "workspace-1/package.json", "workspace-2/package.json"}, files)
+		})
+	}
+}
+
+func TestPackageJSONMatcher_Match_RootDevDependencyDeclaredByWorkspace(t *testing.T) {
+	t.Parallel()
+
+	// A lockfile without workspace information (npm v1, yarn v1) gives one semver, already in the prod group.
+	// The root package.json only declares it as a dev dependency, so workspace-1's prod declaration wins.
+	sourceFile, err := extractor.OpenLocalDepFile("../fixtures/package-json/workspace-root-dev-member-prod/package.json")
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	packages := []extractor.PackageDetails{
+		{Name: "semver", Version: "7.7.3", TargetVersions: []string{"^7.3.2"}, PackageManager: models.NPM, DepGroups: []string{"prod"}},
+	}
+
+	err = packageJSONMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	workspace1 := filepath.Join(filepath.Dir(sourceFile.Path()), "workspace-1", "package.json")
+	assert.Equal(t, workspace1, packages[0].BlockLocation.Filename)
+	assert.Contains(t, packages[0].DepGroups, "prod")
+}
