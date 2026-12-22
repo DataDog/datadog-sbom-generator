@@ -78,6 +78,7 @@ This tool also supports enriching lockfile-derived package information from the 
 
 - This tool supports extracting packages directly from `pyproject.toml` when no sibling lockfile (`Pipfile.lock`, `poetry.lock`, `pdm.lock`, `uv.lock`) is present.
 - Parses PEP 621 `dependencies` and `optional-dependencies`, PEP 735 `dependency-groups`, and Poetry dependency sections.
+- Parses PEP 518 `[build-system] requires` even when a sibling lockfile is present, since lockfiles don't record build requirements. They are tagged `build` and reported as dev dependencies. A version range on a package that the project declares with another range is skipped, as both would share the same unversioned PURL.
 - Keeps exact pins as versions.
 - Preserves version ranges as `datadog:version-range`.
 - Skips unsupported direct references, arbitrary equality (`===`), and unversioned dependencies.
@@ -95,7 +96,8 @@ This tool also supports enriching lockfile-derived package information from the 
 
 #### Gradle
 
-- This tool only supports extracting packages from `gradle.lockfile`.
+- This tool only supports extracting packages from `gradle.lockfile` and `buildscript-gradle.lockfile`.
+- Packages only on the build script classpath (`classpath` configuration of `buildscript-gradle.lockfile`) are reported as dev dependencies.
 - This tool only supports package information enrichment from `build.gradle` and `gradle/verification-metadata.xml` files.
 
 #### Bazel
@@ -169,6 +171,7 @@ NPM, Yarn and PNPM have workspace support
 
 - This tool only supports extracting packages from `Cargo.lock`.
 - This tool supports package information enrichment from `Cargo.toml`, including dependencies declared in `[dependencies]`, `[dev-dependencies]`, and `[build-dependencies]` sections.
+- Crates only declared in `[dev-dependencies]` or `[build-dependencies]` are reported as dev dependencies. A crate also declared in `[dependencies]` or in the dependencies of a target (e.g. `[target.'cfg(unix)'.dependencies]`) is not.
 - Workspace support is not currently available.
 - Renaming dependencies is not supported.
 

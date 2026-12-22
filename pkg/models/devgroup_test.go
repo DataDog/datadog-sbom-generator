@@ -40,9 +40,48 @@ func TestIsDevGroup_Gradle(t *testing.T) {
 		{name: "testCompileOnly", scopes: []string{"testCompileClasspath"}, isDevGroup: true},
 		{name: "testImplementation", scopes: []string{"testCompileClasspath", "testRuntimeClasspath"}, isDevGroup: true},
 		{name: "testRuntimeOnly", scopes: []string{"testRuntimeClasspath"}, isDevGroup: true},
+		// buildscript-gradle.lockfile puts build script plugins and libraries in the classpath configuration
+		{name: "buildscript classpath", scopes: []string{"classpath"}, isDevGroup: true},
+		{name: "buildscript classpath and runtime", scopes: []string{"classpath", "runtimeClasspath"}, isDevGroup: false},
 	}
 
 	runTestCases(t, models.EcosystemMaven, testCases)
+}
+
+func TestIsDevGroup_PyPI(t *testing.T) {
+	t.Parallel()
+	testCases := []devGroupTestCase{
+		{name: "prod", scopes: []string{"prod"}, isDevGroup: false},
+		{name: "dev", scopes: []string{"dev"}, isDevGroup: true},
+		{name: "build", scopes: []string{"build"}, isDevGroup: true},
+		{name: "build and dev", scopes: []string{"build", "dev"}, isDevGroup: true},
+		{name: "build and prod", scopes: []string{"prod", "build"}, isDevGroup: false},
+		{name: "none", scopes: []string{}, isDevGroup: false},
+	}
+
+	runTestCases(t, models.EcosystemPyPI, testCases)
+}
+
+func TestIsDevGroup_CratesIO(t *testing.T) {
+	t.Parallel()
+	testCases := []devGroupTestCase{
+		{name: "dependencies", scopes: []string{"prod"}, isDevGroup: false},
+		{name: "dev-dependencies", scopes: []string{"dev"}, isDevGroup: true},
+		{name: "build-dependencies", scopes: []string{"build"}, isDevGroup: true},
+		{name: "build and normal dependencies", scopes: []string{"build", "prod"}, isDevGroup: false},
+	}
+
+	runTestCases(t, models.EcosystemCratesIO, testCases)
+}
+
+func TestIsDevGroup_Packagist(t *testing.T) {
+	t.Parallel()
+	testCases := []devGroupTestCase{
+		{name: "dev", scopes: []string{"dev"}, isDevGroup: true},
+		{name: "build is not a composer group", scopes: []string{"build"}, isDevGroup: false},
+	}
+
+	runTestCases(t, models.EcosystemPackagist, testCases)
 }
 
 func runTestCases(t *testing.T, ecosystem models.Ecosystem, testCases []devGroupTestCase) {

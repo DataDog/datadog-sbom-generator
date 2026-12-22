@@ -1,0 +1,12 @@
+[package]
+name = "test-package"
+version = "0.1.0"
+edition = "2021"
+
+# A table: its position isn't found, but it still ships with the crate.
+[dependencies.runtime]
+version = "1.0.0"
+
+[build-dependencies]
+shared = "1.0.0"
+cc = "1.0.0"

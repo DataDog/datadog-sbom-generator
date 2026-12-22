@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -22,7 +23,8 @@ var pyprojectSiblingLockfiles = []string{
 
 // hasSiblingLockfile returns true if any known Python lock file exists in the same directory as f.
 // The check is unconditional — regardless of which parsers are enabled — because a sibling lock
-// file always describes this project more accurately than a manifest-derived scan.
+// file always describes this project's dependencies more accurately than a manifest-derived scan.
+// No Python lock file records [build-system] requires, so those are extracted either way.
 // Ancestor directories are intentionally not checked: an ancestor lock file does not describe a nested project.
 func hasSiblingLockfile(f extractor.DepFile) bool {
 	for _, name := range pyprojectSiblingLockfiles {
@@ -56,15 +58,58 @@ func detectPackageManager(pyproject *PyProjectTOML) models.PackageManager {
 	return models.Unknown
 }
 
-// extractPositions finds the line containing the given rawName and version in lines and returns
-// block, name, and version positions. rawName is the pre-normalization name as it appears in the
-// file (e.g. "my_pkg"), which may differ from the normalized name used as the package key.
+// buildSystemLineRange returns the half-open range of line indexes holding the [build-system]
+// table, so positions of its requires don't land on a [project] declaration of the same package.
+// When the table has no header line (e.g. dotted keys), it returns the whole file.
+func buildSystemLineRange(lines []string) (int, int) {
+	start := -1
+	for i, line := range lines {
+		header, isHeader := tomlTableHeader(line)
+		if !isHeader {
+			continue
+		}
+		if start != -1 {
+			return start, i
+		}
+		if header == "build-system" {
+			start = i + 1
+		}
+	}
+
+	if start == -1 {
+		return 0, len(lines)
+	}
+
+	return start, len(lines)
+}
+
+// tomlTableHeader returns the name of the table a line opens, such as "build-system" for
+// "[build-system]" or "tool.poetry" for "[tool.poetry]", and whether the line is a table header.
+func tomlTableHeader(line string) (string, bool) {
+	trimmed, _, _ := strings.Cut(line, "#")
+	trimmed = strings.TrimSpace(trimmed)
+	if !strings.HasPrefix(trimmed, "[") || !strings.HasSuffix(trimmed, "]") {
+		return "", false
+	}
+	name := strings.TrimSpace(strings.Trim(trimmed, "[]"))
+	// An array value on its own line, such as ["a", "b"], is not a table header.
+	if name == "" || strings.ContainsAny(name[:1], "\"'") {
+		return "", false
+	}
+
+	return name, true
+}
+
+// extractPositionsBetween finds the line containing the given rawName and version among the lines with indexes in
+// [start, end) and returns block, name, and version positions. rawName is the pre-normalization name as it appears in
+// the file (e.g. "my_pkg"), which may differ from the normalized name used as the package key.
 // For PEP 621 string deps the version appears inline; for Poetry key=value deps it is quoted.
-func extractPositions(lines []string, filePath, rawName, version string, isPoetry bool) (models.FilePosition, *models.FilePosition, *models.FilePosition) {
+func extractPositionsBetween(lines []string, start, end int, filePath, rawName, version string, isPoetry bool) (models.FilePosition, *models.FilePosition, *models.FilePosition) {
 	lowerRawName := strings.ToLower(rawName)
 	lowerVersion := strings.ToLower(version)
 
-	for i, line := range lines {
+	for i := start; i < end && i < len(lines); i++ {
+		line := lines[i]
 		lowerLine := strings.ToLower(line)
 		if strings.HasPrefix(strings.TrimSpace(lowerLine), "#") {
 			continue
@@ -130,9 +175,7 @@ func (e PyProjectTOMLExtractor) PackageManager() models.PackageManager {
 }
 
 func (e PyProjectTOMLExtractor) Extract(f extractor.DepFile, context extractor.ScanContext) ([]extractor.PackageDetails, error) {
-	if hasSiblingLockfile(f) {
-		return []extractor.PackageDetails{}, nil
-	}
+	siblingLockfile := hasSiblingLockfile(f)
 
 	content, err := io.ReadAll(f)
 	if err != nil {
@@ -141,6 +184,11 @@ func (e PyProjectTOMLExtractor) Extract(f extractor.DepFile, context extractor.S
 
 	var pyproject PyProjectTOML
 	if err := toml.Unmarshal(content, &pyproject); err != nil {
+		if siblingLockfile {
+			// The lock file covers this project; an unreadable pyproject.toml only loses its build requirements.
+			return []extractor.PackageDetails{}, nil
+		}
+
 		return []extractor.PackageDetails{}, fmt.Errorf("could not extract from %s: %w", f.Path(), err)
 	}
 
@@ -154,6 +202,40 @@ func (e PyProjectTOMLExtractor) Extract(f extractor.DepFile, context extractor.S
 		reporter:       reporter.Effective(context.Reporter),
 	}
 
+	if !siblingLockfile {
+		collectProjectDependencies(&collector, &pyproject)
+	}
+	// Added last so that a package also declared as a project dependency keeps that location.
+	collectBuildSystemRequires(&collector, &pyproject)
+
+	return sortedPyprojectPackages(collector.packages), nil
+}
+
+// collectBuildSystemRequires adds [build-system] requires. They are installed to build the package,
+// never at runtime, and no lock file records them. Unversioned requirements (e.g. "wheel") are
+// skipped like everywhere else, since they can't be matched against advisories.
+func collectBuildSystemRequires(collector *pyprojectPackageCollector, pyproject *PyProjectTOML) {
+	buildStart, buildEnd := buildSystemLineRange(collector.lines)
+	// Two ranges for the same package collapse to the same unversioned PURL, where a build range could replace the
+	// project one. A build range is then skipped when the project declares the package with another range: the package
+	// is already reported as a project dependency. Exact versions have their own PURL and are always kept.
+	projectRanges := collector.versionRanges()
+	for _, dep := range pyproject.BuildSystem.Requires {
+		dependency, ok := parsePEP508Dependency(dep)
+		if !ok {
+			continue
+		}
+		if dependency.VersionRange != "" && slices.ContainsFunc(projectRanges[dependency.Name], func(projectRange string) bool {
+			return projectRange != dependency.VersionRange
+		}) {
+			continue
+		}
+		collector.addDependencyBetween(dependency, []string{string(models.DepGroupBuild)}, false, buildStart, buildEnd)
+	}
+}
+
+// collectProjectDependencies adds the PEP 621, PEP 735 and Poetry dependency sections.
+func collectProjectDependencies(collector *pyprojectPackageCollector, pyproject *PyProjectTOML) {
 	for _, dep := range pyproject.Project.Dependencies {
 		dependency, ok := parsePEP508Dependency(dep)
 		if ok {
@@ -222,8 +304,6 @@ func (e PyProjectTOMLExtractor) Extract(f extractor.DepFile, context extractor.S
 			}
 		}
 	}
-
-	return sortedPyprojectPackages(collector.packages), nil
 }
 
 type pep508Dependency struct {

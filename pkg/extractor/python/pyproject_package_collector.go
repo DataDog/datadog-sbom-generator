@@ -21,6 +21,12 @@ type pyprojectPackageCollector struct {
 }
 
 func (c *pyprojectPackageCollector) addDependency(dependency pep508Dependency, groups []string, isPoetry bool) {
+	c.addDependencyBetween(dependency, groups, isPoetry, 0, len(c.lines))
+}
+
+// addDependencyBetween adds a dependency whose source position is searched only in the lines
+// with indexes in [startLine, endLine).
+func (c *pyprojectPackageCollector) addDependencyBetween(dependency pep508Dependency, groups []string, isPoetry bool, startLine, endLine int) {
 	if (dependency.Version == "") == (dependency.VersionRange == "") {
 		c.reporter.Warnf(
 			"Invalid pyproject dependency state for %q from %s: expected exactly one of version or version range, got version=%q versionRange=%q",
@@ -33,7 +39,7 @@ func (c *pyprojectPackageCollector) addDependency(dependency pep508Dependency, g
 		return
 	}
 
-	block, nameLocation, versionLocation := extractPositions(c.lines, c.path, dependency.RawName, versionOrRange(dependency.Version, dependency.VersionRange), isPoetry)
+	block, nameLocation, versionLocation := extractPositionsBetween(c.lines, startLine, endLine, c.path, dependency.RawName, versionOrRange(dependency.Version, dependency.VersionRange), isPoetry)
 	c.addOrMergePackageGroups(extractor.PackageDetails{
 		Name:                         dependency.Name,
 		Version:                      dependency.Version,
@@ -52,6 +58,18 @@ func (c *pyprojectPackageCollector) addDependency(dependency pep508Dependency, g
 
 // addOrMergePackageGroups adds a package to the map, or if it already exists (same name+version/range),
 // merges the new dep groups into the existing entry rather than dropping the duplicate.
+// versionRanges returns the version ranges collected so far, by package name.
+func (c *pyprojectPackageCollector) versionRanges() map[string][]string {
+	ranges := map[string][]string{}
+	for _, pkg := range c.packages {
+		if pkg.VersionRange != "" {
+			ranges[pkg.Name] = append(ranges[pkg.Name], pkg.VersionRange)
+		}
+	}
+
+	return ranges
+}
+
 func (c *pyprojectPackageCollector) addOrMergePackageGroups(pkg extractor.PackageDetails) {
 	key := pyprojectPackageKey(pkg)
 	if existing, exists := c.packages[key]; exists {

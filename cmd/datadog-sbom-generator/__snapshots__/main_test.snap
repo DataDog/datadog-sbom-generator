@@ -443,6 +443,10 @@ Scanned <rootdir>/fixtures/integration-bun/ranges/bun.lock file and found 3 pack
       "purl": "pkg:cargo/cc@1.2.5",
       "properties": [
         {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
+        {
           "name": "datadog:is-direct",
           "value": "true"
         },
@@ -602,6 +606,10 @@ Scanned <rootdir>/fixtures/integration-bun/ranges/bun.lock file and found 3 pack
       "version": "0.3.31",
       "purl": "pkg:cargo/pkg-config@0.3.31",
       "properties": [
+        {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
         {
           "name": "datadog:is-direct",
           "value": "true"
