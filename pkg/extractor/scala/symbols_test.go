@@ -1255,3 +1255,89 @@ object Versions {
 		assert.Equal(t, `"1"`, symbolExprText(rootedSym))
 	})
 }
+
+func TestSymbolTablePackageObjectSelfQualifiedSiblingLookup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("top-level package object", func(t *testing.T) {
+		t.Parallel()
+
+		parsed, table := mustBuildTable(t,
+			[]scala.SourceFile{
+				{Path: "build.sbt", Content: []byte("val v = catalog.selected\n")},
+			},
+			[]scala.SourceFile{
+				{
+					Path: "project/Deps.scala",
+					Content: []byte(`
+package catalog
+object Deps {
+  val version = "1"
+}
+`),
+				},
+				{
+					Path: "project/package.scala",
+					Content: []byte(`
+package object catalog {
+  val other = "2"
+  val selected = catalog.Deps.version
+}
+`),
+				},
+			},
+		)
+
+		ctx := table.FileContext(parsed.SbtFiles[0])
+		selectedSym, ok := table.ResolveQualified(ctx, []string{"catalog", "selected"})
+		require.True(t, ok)
+
+		// Resolving catalog.Deps.version from within package object catalog's own file resolves sibling Deps.
+		verSym, ok := table.ResolveQualified(selectedSym.EvalContext(), []string{"catalog", "Deps", "version"})
+		require.True(t, ok)
+		assert.Equal(t, `"1"`, symbolExprText(verSym))
+
+		// Package object's own members also remain accessible via catalog.<member>.
+		otherSym, ok := table.ResolveQualified(selectedSym.EvalContext(), []string{"catalog", "other"})
+		require.True(t, ok)
+		assert.Equal(t, `"2"`, symbolExprText(otherSym))
+	})
+
+	t.Run("nested package object", func(t *testing.T) {
+		t.Parallel()
+
+		parsed, table := mustBuildTable(t,
+			[]scala.SourceFile{
+				{Path: "build.sbt", Content: []byte("val v = com.example.catalog.selected\n")},
+			},
+			[]scala.SourceFile{
+				{
+					Path: "project/Deps.scala",
+					Content: []byte(`
+package com.example.catalog
+object Deps {
+  val version = "1"
+}
+`),
+				},
+				{
+					Path: "project/package.scala",
+					Content: []byte(`
+package com.example
+package object catalog {
+  val selected = catalog.Deps.version
+}
+`),
+				},
+			},
+		)
+
+		ctx := table.FileContext(parsed.SbtFiles[0])
+		selectedSym, ok := table.ResolveQualified(ctx, []string{"com", "example", "catalog", "selected"})
+		require.True(t, ok)
+
+		verSym, ok := table.ResolveQualified(selectedSym.EvalContext(), []string{"catalog", "Deps", "version"})
+		require.True(t, ok)
+		assert.Equal(t, `"1"`, symbolExprText(verSym))
+	})
+}

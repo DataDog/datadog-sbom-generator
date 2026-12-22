@@ -469,17 +469,7 @@ func (t *SymbolTable) indexObjectDefinition(
 		}
 	case isPackageObj:
 		parentScope.Objects[name] = objScope
-		sym := &Symbol{
-			ID:        makeSymbolID(pf, nameNode, name),
-			Name:      name,
-			Kind:      SymbolObject,
-			File:      pf,
-			Scope:     append([]string(nil), parentPath...),
-			ScopeNode: parentScope,
-			Object:    objScope,
-		}
-		parentScope.Symbols[name] = sym
-
+		symObj := objScope
 		if globalTarget != nil {
 			sharedPkg, exists := globalTarget.Objects[name]
 			if !exists {
@@ -499,6 +489,16 @@ func (t *SymbolTable) indexObjectDefinition(
 			}
 			objScope.Package = append([]string(nil), sharedPkg.Path...)
 			bodyGlobalTarget = sharedPkg
+			symObj = sharedPkg
+		}
+		parentScope.Symbols[name] = &Symbol{
+			ID:        makeSymbolID(pf, nameNode, name),
+			Name:      name,
+			Kind:      SymbolObject,
+			File:      pf,
+			Scope:     append([]string(nil), parentPath...),
+			ScopeNode: parentScope,
+			Object:    symObj,
 		}
 	default:
 		parentScope.Objects[name] = objScope
