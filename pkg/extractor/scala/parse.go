@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 
 	treesitter "github.com/tree-sitter/go-tree-sitter"
@@ -208,71 +207,4 @@ func unquoteScalaString(raw string) string {
 	}
 
 	return raw
-}
-
-// decodeScalaStringLiteral decodes a Scala string literal: triple-quoted strings are
-// returned verbatim without escape processing; double-quoted strings interpret standard
-// Scala escape sequences (\", \\, \', \n, \r, \t, \b, \f, \uXXXX).
-func decodeScalaStringLiteral(raw string) string {
-	if strings.HasPrefix(raw, `"""`) && strings.HasSuffix(raw, `"""`) && len(raw) >= 6 {
-		return raw[3 : len(raw)-3]
-	}
-	if !strings.HasPrefix(raw, `"`) || !strings.HasSuffix(raw, `"`) || len(raw) < 2 {
-		return raw
-	}
-
-	return unescapeScalaString(raw[1 : len(raw)-1])
-}
-
-func unescapeScalaString(s string) string {
-	if !strings.ContainsRune(s, '\\') {
-		return s
-	}
-
-	var b strings.Builder
-	b.Grow(len(s))
-
-	for i := 0; i < len(s); i++ {
-		if s[i] != '\\' || i+1 >= len(s) {
-			b.WriteByte(s[i])
-
-			continue
-		}
-
-		i++
-		switch s[i] {
-		case 'n':
-			b.WriteByte('\n')
-		case 'r':
-			b.WriteByte('\r')
-		case 't':
-			b.WriteByte('\t')
-		case 'b':
-			b.WriteByte('\b')
-		case 'f':
-			b.WriteByte('\f')
-		case '"':
-			b.WriteByte('"')
-		case '\'':
-			b.WriteByte('\'')
-		case '\\':
-			b.WriteByte('\\')
-		case 'u':
-			if i+4 < len(s) {
-				if r, err := strconv.ParseUint(s[i+1:i+5], 16, 32); err == nil {
-					b.WriteRune(rune(r))
-					i += 4
-
-					continue
-				}
-			}
-			b.WriteByte('\\')
-			b.WriteByte('u')
-		default:
-			b.WriteByte('\\')
-			b.WriteByte(s[i])
-		}
-	}
-
-	return b.String()
 }

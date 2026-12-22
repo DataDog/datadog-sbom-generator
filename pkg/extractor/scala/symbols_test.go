@@ -38,6 +38,10 @@ func findValExprNode(t *testing.T, pf *scala.ParsedFile, valName string) *treesi
 	return nil
 }
 
+func symbolExprText(sym *scala.Symbol) string {
+	return sym.ExprNode.Utf8Text(sym.File.Source)
+}
+
 func TestSymbolTableCrossFileAndNestedObjects(t *testing.T) {
 	t.Parallel()
 
@@ -86,26 +90,35 @@ object Dependencies {
 	)
 
 	sbtCtx := table.FileContext(parsed.SbtFiles[0])
-	eval := scala.NewEvaluator(table)
 
 	// Qualified lookups across default-package objects & nested objects.
 	sym, ok := table.ResolveQualified(sbtCtx, []string{"V", "cats"})
 	require.True(t, ok)
 	assert.Equal(t, scala.SymbolVal, sym.Kind)
 	assert.Equal(t, []string{"V"}, sym.Scope)
+	assert.Equal(t, `"2.12.0"`, symbolExprText(sym))
 
 	sym, ok = table.ResolveQualified(sbtCtx, []string{"V", "Jackson", "core"})
 	require.True(t, ok)
 	assert.Equal(t, []string{"V", "Jackson"}, sym.Scope)
+	assert.Equal(t, `"2.17.2"`, symbolExprText(sym))
 
 	// Tuple destructuring.
+	sym, ok = table.ResolveQualified(sbtCtx, []string{"V", "circeCore"})
+	require.True(t, ok)
+	assert.Equal(t, `"0.14.9"`, symbolExprText(sym))
+
 	sym, ok = table.ResolveQualified(sbtCtx, []string{"V", "circeParser"})
 	require.True(t, ok)
-	v, vok := eval.EvalString(scala.EvalContext{File: sym.File, Scope: sym.Scope}, sym.ExprNode)
-	require.True(t, vok)
-	assert.Equal(t, "0.14.10", v)
+	assert.Equal(t, `"0.14.10"`, symbolExprText(sym))
 
-	// Parameterized & curried defs indexed with params and defaults.
+	// Zero-arg, parameterized, & curried defs indexed with params and defaults.
+	zeroSym, ok := table.ResolveQualified(sbtCtx, []string{"V", "zeroArg"})
+	require.True(t, ok)
+	assert.Equal(t, scala.SymbolDef, zeroSym.Kind)
+	assert.Empty(t, zeroSym.Params)
+	assert.Equal(t, `"1.0.0"`, symbolExprText(zeroSym))
+
 	circeSym, ok := table.ResolveQualified(sbtCtx, []string{"V", "circe"})
 	require.True(t, ok)
 	assert.Equal(t, scala.SymbolDef, circeSym.Kind)
@@ -119,16 +132,23 @@ object Dependencies {
 	require.True(t, ok)
 	require.Len(t, curriedSym.Params, 2)
 
-	// Cross-file lexical scope evaluation: rootVal -> Dependencies.Compile.config -> Dependencies.internalConfigVer.
-	rootValExpr := findValExprNode(t, parsed.SbtFiles[0], "rootVal")
-	cfgVer, ok := eval.EvalString(sbtCtx, rootValExpr)
+	// Cross-file lexical scope resolution: build.sbt -> Compile.config -> Dependencies.internalConfigVer.
+	cfgSym, ok := table.ResolveQualified(sbtCtx, []string{"Compile", "config"})
 	require.True(t, ok)
-	assert.Equal(t, "1.4.3", cfgVer)
+	assert.Equal(t, "project/Dependencies.scala", cfgSym.File.Path)
+	assert.Equal(t, []string{"Dependencies", "Compile"}, cfgSym.Scope)
+	assert.Equal(t, "internalConfigVer", symbolExprText(cfgSym))
+
+	internalSym, ok := table.Resolve(scala.EvalContext{File: cfgSym.File, Scope: cfgSym.Scope}, "internalConfigVer")
+	require.True(t, ok)
+	assert.Equal(t, []string{"Dependencies"}, internalSym.Scope)
+	assert.Equal(t, `"1.4.3"`, symbolExprText(internalSym))
 
 	// Sibling root *.sbt bindings are visible across *.sbt files.
 	sibSym, ok := table.Resolve(sbtCtx, "siblingVer")
 	require.True(t, ok)
 	assert.Equal(t, "versions.sbt", sibSym.File.Path)
+	assert.Equal(t, `"9.9.9"`, symbolExprText(sibSym))
 }
 
 func TestSymbolTableImportsScala2AndScala3(t *testing.T) {
@@ -142,15 +162,6 @@ func TestSymbolTableImportsScala2AndScala3(t *testing.T) {
 import com.example.Versions.{cats, circe => circeV, hidden => _, *}
 import Scala3Catalog.{http4s as h4s, ignored as _, _}
 import MultiA.a, MultiB._
-val r1 = cats
-val r2 = circeV
-val r3 = fs2
-val r4 = hidden
-val r5 = h4s
-val r6 = tapir
-val r7 = ignored
-val r8 = a
-val r9 = b
 `),
 			},
 		},
@@ -189,22 +200,21 @@ object MultiB:
 
 	sbt := parsed.SbtFiles[0]
 	ctx := table.FileContext(sbt)
-	eval := scala.NewEvaluator(table)
 
-	checkStr := func(valName, want string) {
+	checkResolved := func(name, wantExpr string) {
 		t.Helper()
-		got, ok := eval.EvalString(ctx, findValExprNode(t, sbt, valName))
-		require.True(t, ok, "expected %s to resolve", valName)
-		assert.Equal(t, want, got, "val %s", valName)
+		sym, ok := table.Resolve(ctx, name)
+		require.True(t, ok, "expected %s to resolve", name)
+		assert.Equal(t, wantExpr, symbolExprText(sym), "symbol %s", name)
 	}
 
-	checkStr("r1", "2.12.0")
-	checkStr("r2", "0.14.9")
-	checkStr("r3", "3.10.2")
-	checkStr("r5", "0.23.27")
-	checkStr("r6", "1.11.0")
-	checkStr("r8", "alpha")
-	checkStr("r9", "beta")
+	checkResolved("cats", `"2.12.0"`)
+	checkResolved("circeV", `"0.14.9"`)
+	checkResolved("fs2", `"3.10.2"`)
+	checkResolved("h4s", `"0.23.27"`)
+	checkResolved("tapir", `"1.11.0"`)
+	checkResolved("a", `"alpha"`)
+	checkResolved("b", `"beta"`)
 
 	// Excluded names must not resolve through wildcard.
 	_, ok := table.Resolve(ctx, "hidden")
@@ -220,9 +230,7 @@ object MultiB:
 	// Scala 3 nested indentation object lookup.
 	sym, ok := table.ResolveQualified(ctx, []string{"Scala3Catalog", "Nested", "inner"})
 	require.True(t, ok)
-	got, ok := eval.EvalString(scala.EvalContext{File: sym.File, Scope: sym.Scope}, sym.ExprNode)
-	require.True(t, ok)
-	assert.Equal(t, "42", got)
+	assert.Equal(t, `"42"`, symbolExprText(sym))
 }
 
 func TestSymbolTableInheritanceAutoPluginBackticksAndComments(t *testing.T) {
@@ -234,11 +242,7 @@ func TestSymbolTableInheritanceAutoPluginBackticksAndComments(t *testing.T) {
 				Path: "build.sbt",
 				Content: []byte("// val commentedOut = \"bad\"\n" +
 					"/* val blockCommented = \"bad\" */\n" +
-					"val `my-ver` = \"5.0.0\"\n" +
-					"val fromMixin = Deps.baseVer\n" +
-					"val fromOverride = Deps.shared\n" +
-					"val fromPlugin = autoPluginVer\n" +
-					"val fromBacktick = `my-ver`\n"),
+					"val `my-ver` = \"5.0.0\"\n"),
 			},
 		},
 		[]scala.SourceFile{
@@ -264,28 +268,27 @@ object MyPlugin extends AutoPlugin {
 
 	sbt := parsed.SbtFiles[0]
 	ctx := table.FileContext(sbt)
-	eval := scala.NewEvaluator(table)
 
 	_, ok := table.Resolve(ctx, "commentedOut")
 	assert.False(t, ok)
 	_, ok = table.Resolve(ctx, "blockCommented")
 	assert.False(t, ok)
 
-	v, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "fromMixin"))
+	sym, ok := table.ResolveQualified(ctx, []string{"Deps", "baseVer"})
 	require.True(t, ok)
-	assert.Equal(t, "1.1.1", v)
+	assert.Equal(t, `"1.1.1"`, symbolExprText(sym))
 
-	v, ok = eval.EvalString(ctx, findValExprNode(t, sbt, "fromOverride"))
+	sym, ok = table.ResolveQualified(ctx, []string{"Deps", "shared"})
 	require.True(t, ok)
-	assert.Equal(t, "from-child", v)
+	assert.Equal(t, `"from-child"`, symbolExprText(sym))
 
-	v, ok = eval.EvalString(ctx, findValExprNode(t, sbt, "fromPlugin"))
+	sym, ok = table.Resolve(ctx, "autoPluginVer")
 	require.True(t, ok)
-	assert.Equal(t, "7.8.9", v)
+	assert.Equal(t, `"7.8.9"`, symbolExprText(sym))
 
-	v, ok = eval.EvalString(ctx, findValExprNode(t, sbt, "fromBacktick"))
+	sym, ok = table.Resolve(ctx, "my-ver")
 	require.True(t, ok)
-	assert.Equal(t, "5.0.0", v)
+	assert.Equal(t, `"5.0.0"`, symbolExprText(sym))
 }
 
 func TestSymbolTableResolveSettingAlias(t *testing.T) {
@@ -364,27 +367,6 @@ object Versions {
 	}
 }
 
-func TestSymbolTableSubprojectsSorted(t *testing.T) {
-	t.Parallel()
-
-	_, table := mustBuildTable(t,
-		[]scala.SourceFile{
-			{
-				Path: "build.sbt",
-				Content: []byte(`
-lazy val zeta = (project in file("zeta"))
-lazy val alpha = project.in(file("alpha"))
-lazy val mid = crossProject(JVMPlatform, JSPlatform).in(file("mid"))
-beta / scalaVersion := "3.3.3"
-`),
-			},
-		},
-		nil,
-	)
-
-	assert.Equal(t, []string{"alpha", "beta", "mid", "zeta"}, table.Subprojects())
-}
-
 func TestSymbolTableScala3IndentedBlocks(t *testing.T) {
 	t.Parallel()
 
@@ -398,10 +380,8 @@ val depsAlias =
 
 val refAlias = depsAlias
 
-lazy val core =
-  project
-    .in(file("core"))
-    .settings(scalaVersion := "3.4.1")
+val (firstVer, secondVer) =
+  ("1.0.0", "2.0.0")
 `),
 			},
 		},
@@ -410,15 +390,16 @@ lazy val core =
 
 	sbt := parsed.SbtFiles[0]
 	ctx := table.FileContext(sbt)
-	eval := scala.NewEvaluator(table)
 
 	key, ok := table.ResolveSettingAlias(ctx, findValExprNode(t, sbt, "refAlias"))
 	require.True(t, ok)
 	assert.Equal(t, "libraryDependencies", key)
 
-	assert.Equal(t, []string{"core"}, table.Subprojects())
-
-	sv, ok := eval.ScalaVersion("core")
+	firstSym, ok := table.Resolve(ctx, "firstVer")
 	require.True(t, ok)
-	assert.Equal(t, "3.4.1", sv)
+	assert.Equal(t, `"1.0.0"`, symbolExprText(firstSym))
+
+	secondSym, ok := table.Resolve(ctx, "secondVer")
+	require.True(t, ok)
+	assert.Equal(t, `"2.0.0"`, symbolExprText(secondSym))
 }

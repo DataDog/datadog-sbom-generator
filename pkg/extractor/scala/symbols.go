@@ -2,88 +2,15 @@ package scala
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	treesitter "github.com/tree-sitter/go-tree-sitter"
 )
 
-// ValueKind identifies the static type of an evaluated Value.
-type ValueKind int
-
-const (
-	// ValueUnresolved indicates an expression could not be statically evaluated.
-	ValueUnresolved ValueKind = iota
-	// ValueString holds a statically resolved string.
-	ValueString
-	// ValueBool holds a statically resolved boolean.
-	ValueBool
-	// ValueList holds a statically resolved sequence of values.
-	ValueList
-)
-
-// Value represents the result of statically evaluating a Scala/sbt expression.
-type Value struct {
-	Kind ValueKind
-	Str  string
-	Bool bool
-	List []Value
-}
-
-// IsResolved reports whether the value was statically resolved.
-func (v Value) IsResolved() bool {
-	return v.Kind != ValueUnresolved
-}
-
-// StringValue returns the string value when Kind is ValueString.
-func (v Value) StringValue() (string, bool) {
-	if v.Kind != ValueString {
-		return "", false
-	}
-
-	return v.Str, true
-}
-
-// StringList returns the list elements as strings when Kind is ValueList and every element is a ValueString.
-func (v Value) StringList() ([]string, bool) {
-	if v.Kind != ValueList {
-		return nil, false
-	}
-
-	out := make([]string, 0, len(v.List))
-	for _, elem := range v.List {
-		if elem.Kind != ValueString {
-			return nil, false
-		}
-		out = append(out, elem.Str)
-	}
-
-	return out, true
-}
-
-// EvalContext describes the file, enclosing lexical scope, and local variable bindings
-// in which an AST expression is resolved or evaluated.
+// EvalContext describes the file and enclosing lexical scope in which an AST expression is resolved.
 type EvalContext struct {
 	File  *ParsedFile
 	Scope []string
-	Env   map[string]Value
-}
-
-// BoundExpr pairs an AST node with the lexical context and local environment needed to evaluate it.
-type BoundExpr struct {
-	File  *ParsedFile
-	Node  *treesitter.Node
-	Scope []string
-	Env   map[string]Value
-}
-
-// Context converts a BoundExpr into an EvalContext.
-func (b BoundExpr) Context() EvalContext {
-	return EvalContext{
-		File:  b.File,
-		Scope: b.Scope,
-		Env:   b.Env,
-	}
 }
 
 // SymbolKind classifies an indexed Scala/sbt symbol.
@@ -137,48 +64,12 @@ type ScopeNode struct {
 	IsAutoPlugin bool
 }
 
-// SettingScopeKind identifies the sbt scope of a scalaVersion or crossScalaVersions assignment.
-type SettingScopeKind int
-
-const (
-	// SettingScopeGlobal represents Global / key or key in Global.
-	SettingScopeGlobal SettingScopeKind = iota
-	// SettingScopeThisBuild represents ThisBuild / key, key in ThisBuild, or inThisBuild(...).
-	SettingScopeThisBuild
-	// SettingScopeRoot represents an unscoped top-level key := value in a root *.sbt file.
-	SettingScopeRoot
-	// SettingScopeProject represents a subproject-scoped setting (proj / key, key in proj, or proj.settings(...)).
-	SettingScopeProject
-)
-
-// SettingAssignment records a single scalaVersion or crossScalaVersions assignment expression.
-type SettingAssignment struct {
-	Key          string
-	Operator     string
-	Scope        SettingScopeKind
-	Project      string
-	File         *ParsedFile
-	LexicalScope []string
-	ValueNode    *treesitter.Node
-}
-
-// SubprojectSpec records a discovered sbt subproject and its .settings(...) argument nodes.
-type SubprojectSpec struct {
-	Name          string
-	IsRootDir     bool
-	File          *ParsedFile
-	LexicalScope  []string
-	SettingsNodes []*treesitter.Node
-}
-
 // SymbolTable is a shared cross-file symbol table for a single sbt BuildRoot.
 type SymbolTable struct {
 	RootScope   *ScopeNode
 	FileScopes  map[*ParsedFile]*ScopeNode
 	AutoImports []*ScopeNode
 	SbtFiles    []*ParsedFile
-	Settings    []SettingAssignment
-	subprojects map[string]*SubprojectSpec
 }
 
 var knownSettingKeys = map[string]struct{}{
@@ -191,11 +82,6 @@ var knownSettingKeys = map[string]struct{}{
 	"organization":          {},
 	"name":                  {},
 	"version":               {},
-}
-
-var versionSettingKeys = map[string]struct{}{
-	"scalaVersion":       {},
-	"crossScalaVersions": {},
 }
 
 const maxAliasDepth = 32
@@ -215,9 +101,8 @@ func newScopeNode(name string, path []string, file *ParsedFile) *ScopeNode {
 // BuildSymbolTable indexes all project/*.scala and root *.sbt files in parsed into one shared SymbolTable.
 func BuildSymbolTable(parsed *ParsedBuildRoot) *SymbolTable {
 	table := &SymbolTable{
-		RootScope:   newScopeNode("", nil, nil),
-		FileScopes:  make(map[*ParsedFile]*ScopeNode),
-		subprojects: make(map[string]*SubprojectSpec),
+		RootScope:  newScopeNode("", nil, nil),
+		FileScopes: make(map[*ParsedFile]*ScopeNode),
 	}
 	if parsed == nil {
 		return table
@@ -225,7 +110,6 @@ func BuildSymbolTable(parsed *ParsedBuildRoot) *SymbolTable {
 
 	table.SbtFiles = parsed.SbtFiles
 
-	// Pass 1: index definitions, nested objects, imports, and subprojects across project/*.scala and *.sbt.
 	for _, pf := range parsed.ProjectScalaFiles {
 		table.indexFile(pf)
 	}
@@ -233,28 +117,7 @@ func BuildSymbolTable(parsed *ParsedBuildRoot) *SymbolTable {
 		table.indexFile(pf)
 	}
 
-	// Pass 2: index top-level scalaVersion / crossScalaVersions assignments now that
-	// setting aliases (e.g. val sv = scalaVersion) and imports are available.
-	for _, pf := range parsed.SbtFiles {
-		table.indexFileSettings(pf)
-	}
-
 	return table
-}
-
-// Subprojects returns all discovered subproject names in deterministic sorted order.
-func (t *SymbolTable) Subprojects() []string {
-	if t == nil || len(t.subprojects) == 0 {
-		return nil
-	}
-
-	names := make([]string, 0, len(t.subprojects))
-	for name := range t.subprojects {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	return names
 }
 
 // FileContext returns the top-level EvalContext for pf.
@@ -371,10 +234,6 @@ func (t *SymbolTable) bindPattern(
 		scope.Symbols[name] = sym
 		if globalTarget != nil {
 			globalTarget.Symbols[name] = sym
-		}
-
-		if pf.IsSbt && len(scopePath) == 0 {
-			t.maybeIndexSubproject(pf, name, valueNode, scopePath)
 		}
 	case "typed_pattern":
 		inner := pattern.ChildByFieldName("pattern")
@@ -504,399 +363,6 @@ func (t *SymbolTable) indexObjectDefinition(
 
 	if parentScope.IsAutoPlugin && name == "autoImport" {
 		t.AutoImports = append(t.AutoImports, objScope)
-	}
-}
-
-func (t *SymbolTable) maybeIndexSubproject(pf *ParsedFile, name string, valueNode *treesitter.Node, scopePath []string) {
-	isProj, isRootDir, settingsNodes := inspectSubprojectExpr(valueNode, pf.Source)
-	if !isProj {
-		return
-	}
-
-	spec := t.getOrCreateSubproject(name, pf, scopePath)
-	spec.IsRootDir = spec.IsRootDir || isRootDir
-	spec.SettingsNodes = append(spec.SettingsNodes, settingsNodes...)
-}
-
-func (t *SymbolTable) getOrCreateSubproject(name string, pf *ParsedFile, scopePath []string) *SubprojectSpec {
-	if existing, ok := t.subprojects[name]; ok {
-		return existing
-	}
-
-	spec := &SubprojectSpec{
-		Name:         name,
-		File:         pf,
-		LexicalScope: append([]string(nil), scopePath...),
-	}
-	t.subprojects[name] = spec
-
-	return spec
-}
-
-// inspectSubprojectExpr checks whether expr is an sbt project builder expression
-// (project, project in file(...), project.in(file(...)), crossProject(...), etc.)
-// and extracts any .settings(...) argument nodes in application order.
-func inspectSubprojectExpr(node *treesitter.Node, src []byte) (bool, bool, []*treesitter.Node) {
-	node = unwrapParens(node)
-	if isErrorOrMissing(node) {
-		return false, false, nil
-	}
-
-	switch node.Kind() {
-	case "indented_block", "block":
-		children := nonCommentNamedChildren(node)
-		if len(children) == 0 {
-			return false, false, nil
-		}
-
-		return inspectSubprojectExpr(children[len(children)-1], src)
-	case "identifier":
-		return unquoteIdentifier(node.Utf8Text(src)) == "project", false, nil
-	case "infix_expression":
-		opNode := node.ChildByFieldName("operator")
-		if opNode == nil {
-			return false, false, nil
-		}
-		op := unquoteIdentifier(opNode.Utf8Text(src))
-		left := node.ChildByFieldName("left")
-		right := node.ChildByFieldName("right")
-
-		isProj, isRootDir, settings := inspectSubprojectExpr(left, src)
-		if !isProj {
-			return false, false, nil
-		}
-		if op == "in" && isRootFileExpr(right, src) {
-			isRootDir = true
-		}
-
-		return true, isRootDir, settings
-	case "field_expression":
-		return inspectSubprojectExpr(node.ChildByFieldName("value"), src)
-	case "call_expression":
-		fn := unwrapGenericFunction(unwrapParens(node.ChildByFieldName("function")))
-		if isErrorOrMissing(fn) {
-			return false, false, nil
-		}
-
-		if fn.Kind() == "identifier" {
-			fnName := unquoteIdentifier(fn.Utf8Text(src))
-			if fnName == "project" || fnName == "crossProject" || fnName == "Project" {
-				isRoot := fnName == "Project" && hasRootFileArg(node.ChildByFieldName("arguments"), src)
-
-				return true, isRoot, nil
-			}
-
-			return false, false, nil
-		}
-
-		if fn.Kind() == "field_expression" {
-			recv := fn.ChildByFieldName("value")
-			fieldNode := fn.ChildByFieldName("field")
-			if isErrorOrMissing(fieldNode) {
-				return false, false, nil
-			}
-			method := unquoteIdentifier(fieldNode.Utf8Text(src))
-
-			if method == "crossProject" || method == "Project" {
-				return true, hasRootFileArg(node.ChildByFieldName("arguments"), src), nil
-			}
-
-			isProj, isRootDir, settings := inspectSubprojectExpr(recv, src)
-			if !isProj {
-				return false, false, nil
-			}
-
-			args := callArgNodes(node)
-			if method == "in" && len(args) > 0 && isRootFileExpr(args[0], src) {
-				isRootDir = true
-			}
-			if method == "settings" {
-				settings = append(settings, args...)
-			}
-
-			return true, isRootDir, settings
-		}
-	}
-
-	return false, false, nil
-}
-
-func isRootFileExpr(node *treesitter.Node, src []byte) bool {
-	node = unwrapParens(node)
-	if isErrorOrMissing(node) || node.Kind() != "call_expression" {
-		return false
-	}
-
-	fn := unwrapParens(node.ChildByFieldName("function"))
-	if isErrorOrMissing(fn) || fn.Kind() != "identifier" || unquoteIdentifier(fn.Utf8Text(src)) != "file" {
-		return false
-	}
-
-	args := callArgNodes(node)
-	if len(args) != 1 {
-		return false
-	}
-	arg := unwrapParens(args[0])
-	if isErrorOrMissing(arg) || arg.Kind() != "string" {
-		return false
-	}
-
-	return decodeScalaStringLiteral(arg.Utf8Text(src)) == "."
-}
-
-func hasRootFileArg(argsNode *treesitter.Node, src []byte) bool {
-	if isErrorOrMissing(argsNode) {
-		return false
-	}
-	for _, arg := range nonCommentNamedChildren(argsNode) {
-		if isRootFileExpr(arg, src) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func (t *SymbolTable) indexFileSettings(pf *ParsedFile) {
-	if pf == nil || pf.Tree == nil {
-		return
-	}
-	root := pf.Tree.RootNode()
-	if root == nil {
-		return
-	}
-
-	ctx := EvalContext{File: pf}
-	for i := range root.NamedChildCount() {
-		child := root.NamedChild(i)
-		if isErrorOrMissing(child) || isCommentKind(child.Kind()) {
-			continue
-		}
-
-		t.indexTopLevelSettingExpr(ctx, child)
-	}
-}
-
-func (t *SymbolTable) indexTopLevelSettingExpr(ctx EvalContext, node *treesitter.Node) {
-	node = unwrapParens(node)
-	if isErrorOrMissing(node) {
-		return
-	}
-
-	// Handle inThisBuild(List(...)) / inThisBuild(Seq(...))
-	if node.Kind() == "call_expression" {
-		fn := unwrapGenericFunction(unwrapParens(node.ChildByFieldName("function")))
-		if fn != nil && fn.Kind() == "identifier" && unquoteIdentifier(fn.Utf8Text(ctx.File.Source)) == "inThisBuild" {
-			for _, arg := range callArgNodes(node) {
-				t.indexScopedSettingsList(ctx, arg, SettingScopeThisBuild, "")
-			}
-
-			return
-		}
-	}
-
-	if assign, ok := t.parseVersionSettingAssignment(ctx, node, SettingScopeRoot, ""); ok {
-		t.Settings = append(t.Settings, assign)
-		if assign.Scope == SettingScopeProject && assign.Project != "" {
-			t.getOrCreateSubproject(assign.Project, ctx.File, ctx.Scope)
-		}
-	}
-}
-
-func (t *SymbolTable) indexScopedSettingsList(
-	ctx EvalContext,
-	node *treesitter.Node,
-	defaultScope SettingScopeKind,
-	defaultProject string,
-) {
-	node = unwrapParens(node)
-	if isErrorOrMissing(node) {
-		return
-	}
-
-	if assign, ok := t.parseVersionSettingAssignment(ctx, node, defaultScope, defaultProject); ok {
-		t.Settings = append(t.Settings, assign)
-
-		return
-	}
-
-	if node.Kind() == "call_expression" && isSeqConstructor(node, ctx.File.Source) {
-		for _, arg := range callArgNodes(node) {
-			t.indexScopedSettingsList(ctx, arg, defaultScope, defaultProject)
-		}
-
-		return
-	}
-
-	if defaultScope == SettingScopeThisBuild {
-		t.Settings = append(t.Settings, SettingAssignment{
-			Scope:        SettingScopeThisBuild,
-			File:         ctx.File,
-			LexicalScope: append([]string(nil), ctx.Scope...),
-			ValueNode:    node,
-		})
-	}
-}
-
-// parseVersionSettingAssignment parses scalaVersion / crossScalaVersions assignments
-// including scoped forms (ThisBuild / ..., ... in ThisBuild, core / ..., ... in core) and aliases.
-func (t *SymbolTable) parseVersionSettingAssignment(
-	ctx EvalContext,
-	node *treesitter.Node,
-	defaultScope SettingScopeKind,
-	defaultProject string,
-) (SettingAssignment, bool) {
-	node = unwrapParens(node)
-	if isErrorOrMissing(node) || node.Kind() != "infix_expression" {
-		return SettingAssignment{}, false
-	}
-
-	opNode := node.ChildByFieldName("operator")
-	if isErrorOrMissing(opNode) {
-		return SettingAssignment{}, false
-	}
-	op := opNode.Utf8Text(ctx.File.Source)
-	if op != ":=" && op != "+=" && op != "++=" {
-		return SettingAssignment{}, false
-	}
-
-	lhs := unwrapParens(node.ChildByFieldName("left"))
-	rhs := node.ChildByFieldName("right")
-	if isErrorOrMissing(lhs) || isErrorOrMissing(rhs) {
-		return SettingAssignment{}, false
-	}
-
-	scope, project, keyNode := t.parseSettingTarget(ctx, lhs, defaultScope, defaultProject)
-	keyName, ok := t.ResolveSettingAlias(ctx, keyNode)
-	if !ok {
-		return SettingAssignment{}, false
-	}
-	if _, isVerKey := versionSettingKeys[keyName]; !isVerKey {
-		return SettingAssignment{}, false
-	}
-
-	return SettingAssignment{
-		Key:          keyName,
-		Operator:     op,
-		Scope:        scope,
-		Project:      project,
-		File:         ctx.File,
-		LexicalScope: append([]string(nil), ctx.Scope...),
-		ValueNode:    rhs,
-	}, true
-}
-
-func (t *SymbolTable) parseSettingTarget(
-	ctx EvalContext,
-	lhs *treesitter.Node,
-	defaultScope SettingScopeKind,
-	defaultProject string,
-) (SettingScopeKind, string, *treesitter.Node) {
-	lhs = unwrapParens(lhs)
-	if isErrorOrMissing(lhs) {
-		return defaultScope, defaultProject, lhs
-	}
-
-	if lhs.Kind() != "infix_expression" {
-		return defaultScope, defaultProject, lhs
-	}
-
-	opNode := lhs.ChildByFieldName("operator")
-	if isErrorOrMissing(opNode) {
-		return defaultScope, defaultProject, lhs
-	}
-
-	op := unquoteIdentifier(opNode.Utf8Text(ctx.File.Source))
-	switch op {
-	case "/":
-		keyNode := unwrapParens(lhs.ChildByFieldName("right"))
-		scopePart := unwrapParens(lhs.ChildByFieldName("left"))
-		scopeKind, project := classifySlashScope(scopePart, ctx.File.Source, defaultScope, defaultProject)
-
-		return scopeKind, project, keyNode
-	case "in":
-		left := unwrapParens(lhs.ChildByFieldName("left"))
-		right := unwrapParens(lhs.ChildByFieldName("right"))
-		scopeKind, project := classifyInScope(right, ctx.File.Source, defaultScope, defaultProject)
-
-		if left != nil && left.Kind() == "infix_expression" {
-			leftOp := left.ChildByFieldName("operator")
-			if leftOp != nil && unquoteIdentifier(leftOp.Utf8Text(ctx.File.Source)) == "in" {
-				innerScope, innerProj, keyNode := t.parseSettingTarget(ctx, left, defaultScope, defaultProject)
-
-				return innerScope, innerProj, keyNode
-			}
-		}
-
-		return scopeKind, project, left
-	}
-
-	return defaultScope, defaultProject, lhs
-}
-
-func classifySlashScope(
-	node *treesitter.Node,
-	src []byte,
-	defaultScope SettingScopeKind,
-	defaultProject string,
-) (SettingScopeKind, string) {
-	node = unwrapParens(node)
-	if isErrorOrMissing(node) {
-		return defaultScope, defaultProject
-	}
-
-	if node.Kind() == "infix_expression" {
-		opNode := node.ChildByFieldName("operator")
-		if opNode != nil && opNode.Utf8Text(src) == "/" {
-			return classifySlashScope(node.ChildByFieldName("left"), src, defaultScope, defaultProject)
-		}
-	}
-
-	return classifyScopeIdentifier(node, src, defaultScope, defaultProject)
-}
-
-func classifyInScope(
-	node *treesitter.Node,
-	src []byte,
-	defaultScope SettingScopeKind,
-	defaultProject string,
-) (SettingScopeKind, string) {
-	node = unwrapParens(node)
-	if isErrorOrMissing(node) {
-		return defaultScope, defaultProject
-	}
-
-	if node.Kind() == "tuple_expression" {
-		children := nonCommentNamedChildren(node)
-		if len(children) > 0 {
-			return classifyScopeIdentifier(children[0], src, defaultScope, defaultProject)
-		}
-	}
-
-	return classifyScopeIdentifier(node, src, defaultScope, defaultProject)
-}
-
-func classifyScopeIdentifier(
-	node *treesitter.Node,
-	src []byte,
-	defaultScope SettingScopeKind,
-	defaultProject string,
-) (SettingScopeKind, string) {
-	node = unwrapParens(node)
-	if isErrorOrMissing(node) || node.Kind() != "identifier" {
-		return defaultScope, defaultProject
-	}
-
-	name := unquoteIdentifier(node.Utf8Text(src))
-	switch name {
-	case "ThisBuild":
-		return SettingScopeThisBuild, ""
-	case "Global":
-		return SettingScopeGlobal, ""
-	case "Compile", "Test", "Runtime", "Provided", "IntegrationTest", "Optional":
-		return defaultScope, defaultProject
-	default:
-		return SettingScopeProject, name
 	}
 }
 
@@ -1484,14 +950,6 @@ func unwrapParensOrSingleBlock(node *treesitter.Node) *treesitter.Node {
 	}
 }
 
-func unwrapGenericFunction(node *treesitter.Node) *treesitter.Node {
-	for node != nil && node.Kind() == "generic_function" {
-		node = node.ChildByFieldName("function")
-	}
-
-	return node
-}
-
 func nonCommentNamedChildren(node *treesitter.Node) []*treesitter.Node {
 	if node == nil {
 		return nil
@@ -1507,62 +965,6 @@ func nonCommentNamedChildren(node *treesitter.Node) []*treesitter.Node {
 	}
 
 	return out
-}
-
-func callArgNodes(callNode *treesitter.Node) []*treesitter.Node {
-	argsNode := callNode.ChildByFieldName("arguments")
-	if isErrorOrMissing(argsNode) {
-		return nil
-	}
-	if argsNode.Kind() == "block" || argsNode.Kind() == "case_block" {
-		return []*treesitter.Node{argsNode}
-	}
-
-	return nonCommentNamedChildren(argsNode)
-}
-
-func isSeqConstructor(callNode *treesitter.Node, src []byte) bool {
-	fn := unwrapGenericFunction(unwrapParens(callNode.ChildByFieldName("function")))
-	if isErrorOrMissing(fn) {
-		return false
-	}
-
-	name, ok := constructorName(fn, src)
-	if !ok {
-		return false
-	}
-
-	switch name {
-	case "Seq", "List", "Vector", "Set", "Array":
-		return true
-	default:
-		return false
-	}
-}
-
-func constructorName(fn *treesitter.Node, src []byte) (string, bool) {
-	fn = unwrapGenericFunction(unwrapParens(fn))
-	if isErrorOrMissing(fn) {
-		return "", false
-	}
-
-	switch fn.Kind() {
-	case "identifier":
-		return unquoteIdentifier(fn.Utf8Text(src)), true
-	case "field_expression":
-		field := fn.ChildByFieldName("field")
-		if isErrorOrMissing(field) {
-			return "", false
-		}
-		fieldName := unquoteIdentifier(field.Utf8Text(src))
-		if fieldName == "apply" {
-			return constructorName(fn.ChildByFieldName("value"), src)
-		}
-
-		return fieldName, true
-	default:
-		return "", false
-	}
 }
 
 func makeSymbolID(pf *ParsedFile, node *treesitter.Node, name string) string {
