@@ -704,3 +704,90 @@ func TestEvalBooleansAndMaxListItemsGuard(t *testing.T) {
 	_, ok = eval.ExpandSeq(ctx, findValExprNode(t, sbt, "l14"))
 	assert.False(t, ok)
 }
+
+func TestEvalCompanionScopeNodeAndRootedPaths(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+val fromCompanionObj = Comp.derived
+val companionLeakCheck = Comp.leakCheck
+val companionDepExpr = Comp.depExpr
+val rootedOverLocal = Outer.fromRoot
+val nestedLocal = Outer.fromLocal
+val rootSysProp = _root_.scala.sys.props.getOrElse("k", "root-fallback")
+val rootDefSetting = _root_.sbt.Def.setting("root-setting").value
+`),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Scopes.scala",
+				Content: []byte(`
+class Comp {
+  val v = "class-v"
+  val onlyClass = "class-only"
+}
+object Comp {
+  val v = "obj-v"
+  val derived = v
+  val leakCheck = onlyClass
+  val depExpr = "org.example" %% "lib" % v
+}
+
+object RootDeps {
+  val ver = "root-1.0"
+}
+
+object Outer {
+  object RootDeps {
+    val ver = "nested-2.0"
+  }
+  val fromRoot = _root_.RootDeps.ver
+  val fromLocal = RootDeps.ver
+}
+`),
+			},
+		},
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+	eval := scala.NewEvaluator(table)
+
+	got, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "fromCompanionObj"))
+	require.True(t, ok)
+	assert.Equal(t, "obj-v", got)
+
+	// Evaluating a symbol in companion object Comp must not see class Comp's members.
+	leak := eval.Eval(ctx, findValExprNode(t, sbt, "companionLeakCheck"))
+	assert.False(t, leak.IsResolved())
+
+	// ResolveExpr preserves ScopeNode so downstream evaluation stays inside object Comp.
+	bound, ok := eval.ResolveExpr(ctx, findValExprNode(t, sbt, "companionDepExpr"))
+	require.True(t, ok)
+	require.NotNil(t, bound.ScopeNode)
+	ver, ok := eval.EvalString(bound.Context(), bound.Node.ChildByFieldName("right"))
+	require.True(t, ok)
+	assert.Equal(t, "obj-v", ver)
+
+	// _root_ paths resolve from RootScope even when shadowed by a nested object.
+	rooted, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "rootedOverLocal"))
+	require.True(t, ok)
+	assert.Equal(t, "root-1.0", rooted)
+
+	nested, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "nestedLocal"))
+	require.True(t, ok)
+	assert.Equal(t, "nested-2.0", nested)
+
+	propVal, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "rootSysProp"))
+	require.True(t, ok)
+	assert.Equal(t, "root-fallback", propVal)
+
+	settingVal, ok := eval.EvalString(ctx, findValExprNode(t, sbt, "rootDefSetting"))
+	require.True(t, ok)
+	assert.Equal(t, "root-setting", settingVal)
+}

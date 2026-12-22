@@ -70,19 +70,47 @@ func (v Value) StringList() ([]string, bool) {
 
 // BoundExpr pairs an AST node with the lexical context and local environment needed to evaluate it.
 type BoundExpr struct {
-	File  *ParsedFile
-	Node  *treesitter.Node
-	Scope []string
-	Env   map[string]Value
+	File      *ParsedFile
+	Node      *treesitter.Node
+	Scope     []string
+	ScopeNode *ScopeNode
+	Env       map[string]Value
 }
 
 // Context converts a BoundExpr into an EvalContext.
 func (b BoundExpr) Context() EvalContext {
 	return EvalContext{
-		File:  b.File,
-		Scope: b.Scope,
-		Env:   b.Env,
+		File:      b.File,
+		Scope:     b.Scope,
+		ScopeNode: b.ScopeNode,
+		Env:       b.Env,
 	}
+}
+
+func boundExprFromCtx(ctx EvalContext, node *treesitter.Node) BoundExpr {
+	return BoundExpr{
+		File:      ctx.File,
+		Node:      node,
+		Scope:     ctx.Scope,
+		ScopeNode: ctx.ScopeNode,
+		Env:       ctx.Env,
+	}
+}
+
+func symbolEvalContext(sym *Symbol, env map[string]Value) EvalContext {
+	ctx := sym.EvalContext()
+	ctx.Env = env
+
+	return ctx
+}
+
+func isShadowedByEnv(env map[string]Value, first string) bool {
+	if first == "_root_" {
+		return false
+	}
+	_, shadowed := env[first]
+
+	return shadowed
 }
 
 // Evaluator statically evaluates Scala/sbt expressions against a shared SymbolTable.
@@ -229,9 +257,7 @@ func (e *Evaluator) evalSymbol(sym *Symbol, args []*treesitter.Node, callerCtx E
 		state.active[sym.ID] = true
 		defer delete(state.active, sym.ID)
 
-		defCtx := EvalContext{File: sym.File, Scope: sym.Scope}
-
-		return e.eval(defCtx, sym.ExprNode, state)
+		return e.eval(sym.EvalContext(), sym.ExprNode, state)
 	}
 
 	// SymbolDef
@@ -243,9 +269,7 @@ func (e *Evaluator) evalSymbol(sym *Symbol, args []*treesitter.Node, callerCtx E
 	state.active[sym.ID] = true
 	defer delete(state.active, sym.ID)
 
-	defCtx := EvalContext{File: sym.File, Scope: sym.Scope, Env: boundEnv}
-
-	return e.eval(defCtx, sym.ExprNode, state)
+	return e.eval(symbolEvalContext(sym, boundEnv), sym.ExprNode, state)
 }
 
 func (e *Evaluator) bindDefArgs(
@@ -276,8 +300,7 @@ func (e *Evaluator) bindDefArgs(
 		if param.DefaultNode == nil {
 			return nil, false
 		}
-		defCtx := EvalContext{File: sym.File, Scope: sym.Scope, Env: boundEnv}
-		val := e.eval(defCtx, param.DefaultNode, state)
+		val := e.eval(symbolEvalContext(sym, boundEnv), param.DefaultNode, state)
 		if !val.IsResolved() {
 			return nil, false
 		}
@@ -589,7 +612,7 @@ func (e *Evaluator) evalFieldExpression(ctx EvalContext, node *treesitter.Node, 
 	// unless the leading identifier is shadowed by a local variable in ctx.Env.
 	if e.table != nil {
 		if parts, ok := extractFieldPath(node, ctx.File.Source); ok {
-			if _, shadowed := ctx.Env[parts[0]]; !shadowed {
+			if !isShadowedByEnv(ctx.Env, parts[0]) {
 				if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind != SymbolObject {
 					return e.evalSymbol(sym, nil, ctx, state)
 				}
@@ -803,7 +826,7 @@ func (e *Evaluator) evalCallExpression(ctx EvalContext, node *treesitter.Node, s
 	// 4. User-defined def calls (including qualified Obj.helper(...) and curried calls).
 	if e.table != nil {
 		if parts, ok := extractFieldPath(baseFn, ctx.File.Source); ok {
-			if _, shadowed := ctx.Env[parts[0]]; !shadowed {
+			if !isShadowedByEnv(ctx.Env, parts[0]) {
 				if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef {
 					return e.evalSymbol(sym, args, ctx, state)
 				}
@@ -890,7 +913,7 @@ func (e *Evaluator) applyMapper(
 	// 4. Function / def reference: .map(helper) or .map(Obj.helper).
 	if e.table != nil {
 		if parts, ok := extractFieldPath(mapper, ctx.File.Source); ok {
-			if _, shadowed := ctx.Env[parts[0]]; !shadowed {
+			if !isShadowedByEnv(ctx.Env, parts[0]) {
 				if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef && len(sym.Params) >= 1 {
 					if state.active[sym.ID] {
 						return nil, "", false
@@ -901,12 +924,7 @@ func (e *Evaluator) applyMapper(
 						if !ok {
 							return nil, "", false
 						}
-						out = append(out, BoundExpr{
-							File:  sym.File,
-							Node:  sym.ExprNode,
-							Scope: sym.Scope,
-							Env:   env,
-						})
+						out = append(out, boundExprFromCtx(symbolEvalContext(sym, env), sym.ExprNode))
 					}
 
 					return out, sym.ID, true
@@ -931,12 +949,9 @@ func bindParamToElems(
 		if bindWildcard || paramName != "_" {
 			env[paramName] = elem
 		}
-		out = append(out, BoundExpr{
-			File:  ctx.File,
-			Node:  body,
-			Scope: ctx.Scope,
-			Env:   env,
-		})
+		elemCtx := ctx
+		elemCtx.Env = env
+		out = append(out, boundExprFromCtx(elemCtx, body))
 	}
 
 	return out
@@ -954,8 +969,7 @@ func (e *Evaluator) bindDefSingleValue(sym *Symbol, firstVal Value, state *evalS
 		if param.DefaultNode == nil {
 			return nil, false
 		}
-		defCtx := EvalContext{File: sym.File, Scope: sym.Scope, Env: env}
-		val := e.eval(defCtx, param.DefaultNode, state)
+		val := e.eval(symbolEvalContext(sym, env), param.DefaultNode, state)
 		if !val.IsResolved() {
 			return nil, false
 		}
@@ -986,7 +1000,7 @@ func (e *Evaluator) selectGetOrElseBranch(
 	// sys.props.getOrElse(k, default) / sys.env.getOrElse(k, default)
 	if isSysPropsOrEnv(rNode, src) {
 		if len(args) == 2 {
-			return BoundExpr{File: ctx.File, Node: args[1], Scope: ctx.Scope, Env: ctx.Env}, true
+			return boundExprFromCtx(ctx, args[1]), true
 		}
 
 		return BoundExpr{}, false
@@ -995,7 +1009,7 @@ func (e *Evaluator) selectGetOrElseBranch(
 	if len(args) != 1 {
 		return BoundExpr{}, false
 	}
-	defaultBranch := BoundExpr{File: ctx.File, Node: args[0], Scope: ctx.Scope, Env: ctx.Env}
+	defaultBranch := boundExprFromCtx(ctx, args[0])
 
 	// None.getOrElse(default)
 	if rNode.Kind() == "identifier" && unquoteIdentifier(rNode.Utf8Text(src)) == "None" {
@@ -1019,7 +1033,7 @@ func (e *Evaluator) selectGetOrElseBranch(
 
 		// Some(x).getOrElse(default) -> always x (evaluated in Some's defining context)
 		if name, ok := constructorName(recvFn, src); ok && name == "Some" && len(recvArgs) == 1 {
-			return BoundExpr{File: rCtx.File, Node: recvArgs[0], Scope: rCtx.Scope, Env: rCtx.Env}, true
+			return boundExprFromCtx(rCtx, recvArgs[0]), true
 		}
 
 		// Option(x).getOrElse(default) -> x when statically resolved and non-null, else default
@@ -1029,7 +1043,7 @@ func (e *Evaluator) selectGetOrElseBranch(
 				return defaultBranch, true
 			}
 			if v := e.eval(rCtx, inner, state); v.IsResolved() {
-				return BoundExpr{File: rCtx.File, Node: inner, Scope: rCtx.Scope, Env: rCtx.Env}, true
+				return boundExprFromCtx(rCtx, inner), true
 			}
 
 			return defaultBranch, true
@@ -1091,7 +1105,7 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 	case "identifier":
 		name := unquoteIdentifier(node.Utf8Text(ctx.File.Source))
 		if _, inEnv := ctx.Env[name]; inEnv {
-			return BoundExpr{File: ctx.File, Node: node, Scope: ctx.Scope, Env: ctx.Env}, true
+			return boundExprFromCtx(ctx, node), true
 		}
 		if e.table != nil {
 			if sym, found := e.table.Resolve(ctx, name); found && sym.Kind != SymbolObject {
@@ -1099,7 +1113,7 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 			}
 		}
 
-		return BoundExpr{File: ctx.File, Node: node, Scope: ctx.Scope, Env: ctx.Env}, true
+		return boundExprFromCtx(ctx, node), true
 	case "field_expression":
 		recv := node.ChildByFieldName("value")
 		fieldNode := node.ChildByFieldName("field")
@@ -1110,7 +1124,7 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 		}
 		if e.table != nil {
 			if parts, ok := extractFieldPath(node, ctx.File.Source); ok {
-				if _, shadowed := ctx.Env[parts[0]]; !shadowed {
+				if !isShadowedByEnv(ctx.Env, parts[0]) {
 					if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind != SymbolObject {
 						return e.resolveSymbolExpr(sym, nil, ctx, state)
 					}
@@ -1118,7 +1132,7 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 			}
 		}
 
-		return BoundExpr{File: ctx.File, Node: node, Scope: ctx.Scope, Env: ctx.Env}, true
+		return boundExprFromCtx(ctx, node), true
 	case "call_expression":
 		baseFn, args := flattenCurriedCall(node)
 		baseFn = unwrapGenericFunction(unwrapParens(baseFn))
@@ -1138,7 +1152,7 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 		}
 		if e.table != nil {
 			if parts, ok := extractFieldPath(baseFn, ctx.File.Source); ok {
-				if _, shadowed := ctx.Env[parts[0]]; !shadowed {
+				if !isShadowedByEnv(ctx.Env, parts[0]) {
 					if sym, found := e.table.ResolveQualified(ctx, parts); found && sym.Kind == SymbolDef {
 						return e.resolveSymbolExpr(sym, args, ctx, state)
 					}
@@ -1146,7 +1160,7 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 			}
 		}
 
-		return BoundExpr{File: ctx.File, Node: node, Scope: ctx.Scope, Env: ctx.Env}, true
+		return boundExprFromCtx(ctx, node), true
 	case "infix_expression":
 		opNode := node.ChildByFieldName("operator")
 		if opNode != nil && unquoteIdentifier(opNode.Utf8Text(ctx.File.Source)) == "getOrElse" {
@@ -1157,9 +1171,9 @@ func (e *Evaluator) resolveExpr(ctx EvalContext, node *treesitter.Node, state *e
 			}
 		}
 
-		return BoundExpr{File: ctx.File, Node: node, Scope: ctx.Scope, Env: ctx.Env}, true
+		return boundExprFromCtx(ctx, node), true
 	default:
-		return BoundExpr{File: ctx.File, Node: node, Scope: ctx.Scope, Env: ctx.Env}, true
+		return boundExprFromCtx(ctx, node), true
 	}
 }
 
@@ -1187,9 +1201,7 @@ func (e *Evaluator) resolveSymbolExpr(
 	state.active[sym.ID] = true
 	defer delete(state.active, sym.ID)
 
-	defCtx := EvalContext{File: sym.File, Scope: sym.Scope, Env: boundEnv}
-
-	return e.resolveExpr(defCtx, sym.ExprNode, state)
+	return e.resolveExpr(symbolEvalContext(sym, boundEnv), sym.ExprNode, state)
 }
 
 func (e *Evaluator) expandSeq(ctx EvalContext, node *treesitter.Node, state *evalState) ([]BoundExpr, bool) {
@@ -1466,6 +1478,9 @@ func isDefMethod(fn *treesitter.Node, src []byte, methods ...string) bool {
 	if !ok {
 		return false
 	}
+	if len(parts) > 1 && parts[0] == "_root_" {
+		parts = parts[1:]
+	}
 
 	var method string
 	switch {
@@ -1505,6 +1520,9 @@ func isSysPropsOrEnv(node *treesitter.Node, src []byte) bool {
 	if !ok {
 		return false
 	}
+	if len(parts) > 1 && parts[0] == "_root_" {
+		parts = parts[1:]
+	}
 	if len(parts) == 2 && parts[0] == "sys" && (parts[1] == "props" || parts[1] == "env") {
 		return true
 	}
@@ -1519,6 +1537,9 @@ func isSystemReceiver(node *treesitter.Node, src []byte) bool {
 	parts, ok := extractFieldPath(node, src)
 	if !ok {
 		return false
+	}
+	if len(parts) > 1 && parts[0] == "_root_" {
+		parts = parts[1:]
 	}
 	if len(parts) == 1 && parts[0] == "System" {
 		return true
