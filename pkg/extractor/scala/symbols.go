@@ -21,7 +21,7 @@ const (
 	SymbolVal SymbolKind = iota
 	// SymbolDef represents a def method/function binding.
 	SymbolDef
-	// SymbolObject represents an object, trait, class, or package object scope.
+	// SymbolObject represents an object or package object scope.
 	SymbolObject
 )
 
@@ -59,9 +59,34 @@ type ScopeNode struct {
 	File         *ParsedFile
 	Symbols      map[string]*Symbol
 	Objects      map[string]*ScopeNode
+	Types        map[string]*ScopeNode
 	Imports      []ImportSpec
 	Parents      []string
 	IsAutoPlugin bool
+}
+
+type lookupKind int
+
+const (
+	lookupTerm lookupKind = iota
+	lookupType
+)
+
+type importVisitKey struct {
+	scope *ScopeNode
+	index int
+}
+
+type resolveState struct {
+	visitedScopes map[*ScopeNode]bool
+	activeImports map[importVisitKey]bool
+}
+
+func newResolveState() *resolveState {
+	return &resolveState{
+		visitedScopes: make(map[*ScopeNode]bool),
+		activeImports: make(map[importVisitKey]bool),
+	}
 }
 
 // SymbolTable is a shared cross-file symbol table for a single sbt BuildRoot.
@@ -95,6 +120,7 @@ func newScopeNode(name string, path []string, file *ParsedFile) *ScopeNode {
 		File:    file,
 		Symbols: make(map[string]*Symbol),
 		Objects: make(map[string]*ScopeNode),
+		Types:   make(map[string]*ScopeNode),
 	}
 }
 
@@ -399,20 +425,28 @@ func (t *SymbolTable) indexObjectDefinition(
 		}
 	}
 
-	parentScope.Objects[name] = objScope
-	sym := &Symbol{
-		ID:     makeSymbolID(pf, nameNode, name),
-		Name:   name,
-		Kind:   SymbolObject,
-		File:   pf,
-		Scope:  append([]string(nil), parentPath...),
-		Object: objScope,
-	}
-	parentScope.Symbols[name] = sym
+	isTypeDef := node.Kind() == "trait_definition" || node.Kind() == "class_definition"
+	if isTypeDef {
+		parentScope.Types[name] = objScope
+		if globalTarget != nil {
+			globalTarget.Types[name] = objScope
+		}
+	} else {
+		parentScope.Objects[name] = objScope
+		sym := &Symbol{
+			ID:     makeSymbolID(pf, nameNode, name),
+			Name:   name,
+			Kind:   SymbolObject,
+			File:   pf,
+			Scope:  append([]string(nil), parentPath...),
+			Object: objScope,
+		}
+		parentScope.Symbols[name] = sym
 
-	if globalTarget != nil {
-		globalTarget.Objects[name] = objScope
-		globalTarget.Symbols[name] = sym
+		if globalTarget != nil {
+			globalTarget.Objects[name] = objScope
+			globalTarget.Symbols[name] = sym
+		}
 	}
 
 	body := node.ChildByFieldName("body")
@@ -420,7 +454,7 @@ func (t *SymbolTable) indexObjectDefinition(
 		t.indexContainerChildren(pf, body, objScope, nil, childPath)
 	}
 
-	if parentScope.IsAutoPlugin && name == "autoImport" {
+	if !isTypeDef && parentScope.IsAutoPlugin && name == "autoImport" {
 		t.AutoImports = append(t.AutoImports, objScope)
 	}
 }
@@ -433,22 +467,20 @@ func (t *SymbolTable) Resolve(ctx EvalContext, name string) (*Symbol, bool) {
 		return nil, false
 	}
 
-	visited := make(map[*ScopeNode]bool)
-
-	return t.resolve(ctx, name, visited)
+	return t.resolve(ctx, name, lookupTerm, newResolveState())
 }
 
-func (t *SymbolTable) resolve(ctx EvalContext, name string, visited map[*ScopeNode]bool) (*Symbol, bool) {
+func (t *SymbolTable) resolve(ctx EvalContext, name string, kind lookupKind, state *resolveState) (*Symbol, bool) {
 	// 1. Search enclosing lexical scopes upward within ctx.File.
 	if ctx.File != nil {
 		if fileScope, ok := t.FileScopes[ctx.File]; ok {
 			chain := scopeChain(fileScope, ctx.Scope)
 			for i := len(chain) - 1; i >= 0; i-- {
 				sc := chain[i]
-				if sym, found := t.lookupInScope(sc, name, visited); found {
+				if sym, found := t.lookupInScope(sc, name, kind, state); found {
 					return sym, true
 				}
-				if sym, found := t.lookupViaImports(sc, ctx.File, name, visited); found {
+				if sym, found := t.lookupViaImports(sc, ctx.File, name, kind, state); found {
 					return sym, true
 				}
 			}
@@ -459,7 +491,7 @@ func (t *SymbolTable) resolve(ctx EvalContext, name string, visited map[*ScopeNo
 					continue
 				}
 				if pkgScope := t.findPackageScope(chain[i].Package); pkgScope != nil {
-					if sym, found := t.lookupInScope(pkgScope, name, visited); found {
+					if sym, found := t.lookupInScope(pkgScope, name, kind, state); found {
 						return sym, true
 					}
 				}
@@ -474,7 +506,7 @@ func (t *SymbolTable) resolve(ctx EvalContext, name string, visited map[*ScopeNo
 				continue
 			}
 			if sbtScope, ok := t.FileScopes[sbtFile]; ok {
-				if sym, found := t.lookupInScope(sbtScope, name, visited); found {
+				if sym, found := t.lookupInScope(sbtScope, name, kind, state); found {
 					return sym, true
 				}
 			}
@@ -482,14 +514,14 @@ func (t *SymbolTable) resolve(ctx EvalContext, name string, visited map[*ScopeNo
 	}
 
 	// 4. Default-package top-level objects/symbols from project/*.scala.
-	if sym, found := t.lookupInScope(t.RootScope, name, visited); found {
+	if sym, found := t.lookupInScope(t.RootScope, name, kind, state); found {
 		return sym, true
 	}
 
 	// 5. AutoPlugin autoImport objects (visible automatically in *.sbt files).
 	if ctx.File == nil || ctx.File.IsSbt {
 		for _, autoScope := range t.AutoImports {
-			if sym, found := t.lookupInScope(autoScope, name, visited); found {
+			if sym, found := t.lookupInScope(autoScope, name, kind, state); found {
 				return sym, true
 			}
 		}
@@ -512,12 +544,10 @@ func (t *SymbolTable) ResolveQualified(ctx EvalContext, parts []string) (*Symbol
 		return t.Resolve(ctx, parts[0])
 	}
 
-	visited := make(map[*ScopeNode]bool)
-
-	return t.resolveQualified(ctx, parts, visited)
+	return t.resolveQualified(ctx, parts, lookupTerm, newResolveState())
 }
 
-func (t *SymbolTable) resolveQualified(ctx EvalContext, parts []string, visited map[*ScopeNode]bool) (*Symbol, bool) {
+func (t *SymbolTable) resolveQualified(ctx EvalContext, parts []string, kind lookupKind, state *resolveState) (*Symbol, bool) {
 	if len(parts) == 0 {
 		return nil, false
 	}
@@ -525,34 +555,44 @@ func (t *SymbolTable) resolveQualified(ctx EvalContext, parts []string, visited 
 		parts = parts[1:]
 	}
 	if len(parts) == 1 {
-		return t.resolve(ctx, parts[0], visited)
+		return t.resolve(ctx, parts[0], kind, state)
 	}
 
 	// Resolve head segment in ctx first (handles local/imported/aliased objects like import Versions.{Jackson => J}; J.core).
-	if headSym, ok := t.resolve(ctx, parts[0], visited); ok && headSym.Object != nil {
-		if sym, found := t.walkScopePath(headSym.Object, parts[1:], visited); found {
+	if headSym, ok := t.resolve(ctx, parts[0], lookupTerm, state); ok && headSym.Object != nil {
+		if sym, found := t.walkScopePath(headSym.Object, parts[1:], kind, state); found {
 			return sym, true
+		}
+	}
+	if kind == lookupType {
+		if headSym, ok := t.resolve(ctx, parts[0], lookupType, state); ok && headSym.Object != nil {
+			if sym, found := t.walkScopePath(headSym.Object, parts[1:], kind, state); found {
+				return sym, true
+			}
 		}
 	}
 
 	// Fallback: walk from RootScope for fully-qualified package paths like com.example.V.cats.
-	if sym, found := t.walkScopePath(t.RootScope, parts, visited); found {
+	if sym, found := t.walkScopePath(t.RootScope, parts, kind, state); found {
 		return sym, true
 	}
 
 	return nil, false
 }
 
-func (t *SymbolTable) walkScopePath(start *ScopeNode, parts []string, visited map[*ScopeNode]bool) (*Symbol, bool) {
+func (t *SymbolTable) walkScopePath(start *ScopeNode, parts []string, kind lookupKind, state *resolveState) (*Symbol, bool) {
 	cur := start
 	for i, part := range parts {
 		if cur == nil {
 			return nil, false
 		}
 		if i == len(parts)-1 {
-			return t.lookupInScope(cur, part, visited)
+			return t.lookupInScope(cur, part, kind, state)
 		}
-		nextSym, ok := t.lookupInScope(cur, part, visited)
+		nextSym, ok := t.lookupInScope(cur, part, lookupTerm, state)
+		if (!ok || nextSym.Object == nil) && kind == lookupType {
+			nextSym, ok = t.lookupInScope(cur, part, lookupType, state)
+		}
 		if !ok || nextSym.Object == nil {
 			return nil, false
 		}
@@ -562,43 +602,57 @@ func (t *SymbolTable) walkScopePath(start *ScopeNode, parts []string, visited ma
 	return nil, false
 }
 
-func (t *SymbolTable) lookupInScope(scope *ScopeNode, name string, visited map[*ScopeNode]bool) (*Symbol, bool) {
-	if scope == nil || visited[scope] {
+func scopeSymbol(obj *ScopeNode) *Symbol {
+	return &Symbol{
+		ID:     "scope:" + strings.Join(obj.Path, "."),
+		Name:   obj.Name,
+		Kind:   SymbolObject,
+		File:   obj.File,
+		Scope:  obj.Path,
+		Object: obj,
+	}
+}
+
+func (t *SymbolTable) lookupInScope(scope *ScopeNode, name string, kind lookupKind, state *resolveState) (*Symbol, bool) {
+	if scope == nil || state.visitedScopes[scope] {
 		return nil, false
 	}
 
-	if sym, ok := scope.Symbols[name]; ok {
-		return sym, true
-	}
-	if obj, ok := scope.Objects[name]; ok {
-		return &Symbol{
-			ID:     "scope:" + strings.Join(obj.Path, "."),
-			Name:   obj.Name,
-			Kind:   SymbolObject,
-			File:   obj.File,
-			Scope:  obj.Path,
-			Object: obj,
-		}, true
+	if kind == lookupType {
+		if typ, ok := scope.Types[name]; ok {
+			return scopeSymbol(typ), true
+		}
+		if obj, ok := scope.Objects[name]; ok {
+			return scopeSymbol(obj), true
+		}
+	} else {
+		if sym, ok := scope.Symbols[name]; ok {
+			return sym, true
+		}
+		if obj, ok := scope.Objects[name]; ok {
+			return scopeSymbol(obj), true
+		}
 	}
 
 	if len(scope.Parents) == 0 {
 		return nil, false
 	}
 
-	visited[scope] = true
-	defer delete(visited, scope)
+	state.visitedScopes[scope] = true
+	defer delete(state.visitedScopes, scope)
 
 	parentCtx := EvalContext{
 		File:  scope.File,
 		Scope: parentScopePath(scope.Path),
 	}
-	for _, parentRef := range scope.Parents {
-		parentParts := splitQualifiedName(parentRef)
-		parentSym, ok := t.resolveQualified(parentCtx, parentParts, visited)
+	// Traverse parents right-to-left so rightmost mixins take precedence per Scala linearization.
+	for i := len(scope.Parents) - 1; i >= 0; i-- {
+		parentParts := splitQualifiedName(scope.Parents[i])
+		parentSym, ok := t.resolveQualified(parentCtx, parentParts, lookupType, state)
 		if !ok || parentSym.Object == nil {
 			continue
 		}
-		if sym, found := t.lookupInScope(parentSym.Object, name, visited); found {
+		if sym, found := t.lookupInScope(parentSym.Object, name, kind, state); found {
 			return sym, true
 		}
 	}
@@ -610,14 +664,12 @@ func (t *SymbolTable) lookupViaImports(
 	scope *ScopeNode,
 	file *ParsedFile,
 	name string,
-	visited map[*ScopeNode]bool,
+	kind lookupKind,
+	state *resolveState,
 ) (*Symbol, bool) {
-	if scope == nil || len(scope.Imports) == 0 || visited[scope] {
+	if scope == nil || len(scope.Imports) == 0 {
 		return nil, false
 	}
-
-	visited[scope] = true
-	defer delete(visited, scope)
 
 	importCtx := EvalContext{
 		File:  file,
@@ -631,8 +683,15 @@ func (t *SymbolTable) lookupViaImports(
 		if !selected {
 			continue
 		}
+		key := importVisitKey{scope: scope, index: i}
+		if state.activeImports[key] {
+			continue
+		}
+		state.activeImports[key] = true
 		targetParts := append(append([]string(nil), imp.Prefix...), origName)
-		if sym, ok := t.resolveQualified(importCtx, targetParts, visited); ok {
+		sym, ok := t.resolveQualified(importCtx, targetParts, kind, state)
+		delete(state.activeImports, key)
+		if ok {
 			return sym, true
 		}
 	}
@@ -646,8 +705,15 @@ func (t *SymbolTable) lookupViaImports(
 		if _, excluded := imp.Excluded[name]; excluded {
 			continue
 		}
+		key := importVisitKey{scope: scope, index: i}
+		if state.activeImports[key] {
+			continue
+		}
+		state.activeImports[key] = true
 		targetParts := append(append([]string(nil), imp.Prefix...), name)
-		if sym, ok := t.resolveQualified(importCtx, targetParts, visited); ok {
+		sym, ok := t.resolveQualified(importCtx, targetParts, kind, state)
+		delete(state.activeImports, key)
+		if ok {
 			return sym, true
 		}
 	}
@@ -790,13 +856,24 @@ func extractFieldPath(node *treesitter.Node, src []byte) ([]string, bool) {
 func scopeChain(fileScope *ScopeNode, scopePath []string) []*ScopeNode {
 	chain := []*ScopeNode{fileScope}
 	cur := fileScope
-	for _, seg := range scopePath {
-		next, ok := cur.Objects[seg]
-		if !ok {
+	for i, seg := range scopePath {
+		obj, hasObj := cur.Objects[seg]
+		typ, hasTyp := cur.Types[seg]
+		if !hasObj && !hasTyp {
 			break
 		}
-		chain = append(chain, next)
-		cur = next
+		if hasTyp && i == len(scopePath)-1 {
+			chain = append(chain, typ)
+		}
+		if hasObj {
+			chain = append(chain, obj)
+			cur = obj
+		} else {
+			if i < len(scopePath)-1 {
+				chain = append(chain, typ)
+			}
+			cur = typ
+		}
 	}
 
 	return chain

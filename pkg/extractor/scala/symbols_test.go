@@ -591,3 +591,178 @@ object PkgVersions {
 	assert.Nil(t, imports[3].Selected)
 	assert.Contains(t, imports[3].Excluded, "ignored")
 }
+
+func TestSymbolTableChainedAndLocalImports(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+import catalog.Versions
+import Versions._
+
+object LocalV {
+  val circe = "0.14.9"
+}
+import LocalV._
+
+import CycleA.CycleB
+import CycleB.CycleA
+`),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Catalog.scala",
+				Content: []byte(`
+package catalog
+object Versions {
+  val cats = "2.12.0"
+}
+`),
+			},
+		},
+	)
+
+	ctx := table.FileContext(parsed.SbtFiles[0])
+
+	// Chained import: import catalog.Versions followed by import Versions._.
+	catsSym, ok := table.Resolve(ctx, "cats")
+	require.True(t, ok)
+	assert.Equal(t, `"2.12.0"`, symbolExprText(catsSym))
+
+	// Wildcard import of a locally defined object in the same *.sbt file.
+	circeSym, ok := table.Resolve(ctx, "circe")
+	require.True(t, ok)
+	assert.Equal(t, `"0.14.9"`, symbolExprText(circeSym))
+
+	// Mutual cyclic imports must terminate cleanly without infinite recursion.
+	_, ok = table.Resolve(ctx, "CycleA")
+	assert.False(t, ok)
+	_, ok = table.Resolve(ctx, "CycleB")
+	assert.False(t, ok)
+}
+
+func TestSymbolTableRightmostMixinPrecedence(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path:    "build.sbt",
+				Content: []byte("val v = Deps.version\n"),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Deps.scala",
+				Content: []byte(`
+trait Base {
+  val version = "1"
+  val baseOnly = "b"
+}
+trait Updated extends Base {
+  override val version = "2"
+}
+object Deps extends Base with Updated
+`),
+			},
+		},
+	)
+
+	ctx := table.FileContext(parsed.SbtFiles[0])
+
+	verSym, ok := table.ResolveQualified(ctx, []string{"Deps", "version"})
+	require.True(t, ok)
+	assert.Equal(t, `"2"`, symbolExprText(verSym))
+
+	baseSym, ok := table.ResolveQualified(ctx, []string{"Deps", "baseOnly"})
+	require.True(t, ok)
+	assert.Equal(t, `"b"`, symbolExprText(baseSym))
+}
+
+func TestSymbolTableCompanionObjectAndClassSeparation(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path:    "build.sbt",
+				Content: []byte("val v = Catalog.version\n"),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Catalog.scala",
+				Content: []byte(`
+object Catalog {
+  val version = "1.2.3"
+}
+class Catalog {
+  val instanceOnly = "nope"
+}
+
+class ReverseCatalog {
+  val instanceOnly = "nope"
+}
+object ReverseCatalog {
+  val version = "4.5.6"
+}
+
+class Standalone {
+  val onlyInst = "nope"
+}
+
+object BaseTrait {
+  val companionVal = "from-companion"
+}
+trait BaseTrait {
+  val traitVal = "from-trait"
+}
+object Child extends BaseTrait
+`),
+			},
+		},
+	)
+
+	ctx := table.FileContext(parsed.SbtFiles[0])
+
+	// object followed by class: companion object term members stay intact, class members do not leak.
+	verSym, ok := table.ResolveQualified(ctx, []string{"Catalog", "version"})
+	require.True(t, ok)
+	assert.Equal(t, `"1.2.3"`, symbolExprText(verSym))
+
+	_, ok = table.ResolveQualified(ctx, []string{"Catalog", "instanceOnly"})
+	assert.False(t, ok)
+
+	// class followed by object: companion object term members resolve, class members do not leak.
+	revSym, ok := table.ResolveQualified(ctx, []string{"ReverseCatalog", "version"})
+	require.True(t, ok)
+	assert.Equal(t, `"4.5.6"`, symbolExprText(revSym))
+
+	_, ok = table.ResolveQualified(ctx, []string{"ReverseCatalog", "instanceOnly"})
+	assert.False(t, ok)
+
+	// Standalone class without companion object is not resolvable as a term.
+	_, ok = table.Resolve(ctx, "Standalone")
+	assert.False(t, ok)
+	_, ok = table.ResolveQualified(ctx, []string{"Standalone", "onlyInst"})
+	assert.False(t, ok)
+
+	// Inheritance resolves the trait type scope rather than its companion object.
+	childTraitSym, ok := table.ResolveQualified(ctx, []string{"Child", "traitVal"})
+	require.True(t, ok)
+	assert.Equal(t, `"from-trait"`, symbolExprText(childTraitSym))
+
+	_, ok = table.ResolveQualified(ctx, []string{"Child", "companionVal"})
+	assert.False(t, ok)
+
+	compSym, ok := table.ResolveQualified(ctx, []string{"BaseTrait", "companionVal"})
+	require.True(t, ok)
+	assert.Equal(t, `"from-companion"`, symbolExprText(compSym))
+
+	_, ok = table.ResolveQualified(ctx, []string{"BaseTrait", "traitVal"})
+	assert.False(t, ok)
+}
