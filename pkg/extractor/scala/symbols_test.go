@@ -403,3 +403,191 @@ val (firstVer, secondVer) =
 	require.True(t, ok)
 	assert.Equal(t, `"2.0.0"`, symbolExprText(secondSym))
 }
+
+func TestSymbolTablePackageClauses(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+import com.example.Braced.cats
+import com.scala3.Indented.tapir
+import com.stacked.inner.Stacked.fs2
+import com.mixed.sub.Mixed.circe
+import com.nested.deep.Deep.http4s
+`),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Braced.scala",
+				Content: []byte(`
+package com.example {
+  object Braced {
+    val cats = "2.12.0"
+  }
+}
+`),
+			},
+			{
+				Path: "project/BracedSibling.scala",
+				Content: []byte(`
+package com.example {
+  object Sibling {
+    val ref = Braced.cats
+  }
+}
+`),
+			},
+			{
+				Path: "project/Indented.scala",
+				Content: []byte(`
+package com.scala3:
+  object Indented:
+    val tapir = "1.11.0"
+`),
+			},
+			{
+				Path: "project/Stacked.scala",
+				Content: []byte(`
+package com.stacked
+package inner
+object Stacked {
+  val fs2 = "3.10.2"
+}
+`),
+			},
+			{
+				Path: "project/Mixed.scala",
+				Content: []byte(`
+package com.mixed
+package sub {
+  object Mixed {
+    val circe = "0.14.9"
+  }
+}
+`),
+			},
+			{
+				Path: "project/Nested.scala",
+				Content: []byte(`
+package com.nested {
+  package deep {
+    object Deep {
+      val http4s = "0.23.27"
+    }
+  }
+}
+`),
+			},
+		},
+	)
+
+	sbtCtx := table.FileContext(parsed.SbtFiles[0])
+
+	checkImport := func(name, wantExpr string) {
+		t.Helper()
+		sym, ok := table.Resolve(sbtCtx, name)
+		require.True(t, ok, "expected %s to resolve", name)
+		assert.Equal(t, wantExpr, symbolExprText(sym), "symbol %s", name)
+	}
+
+	checkImport("cats", `"2.12.0"`)
+	checkImport("tapir", `"1.11.0"`)
+	checkImport("fs2", `"3.10.2"`)
+	checkImport("circe", `"0.14.9"`)
+	checkImport("http4s", `"0.23.27"`)
+
+	// Direct qualified lookups across all package clause forms.
+	sym, ok := table.ResolveQualified(sbtCtx, []string{"com", "stacked", "inner", "Stacked", "fs2"})
+	require.True(t, ok)
+	assert.Equal(t, `"3.10.2"`, symbolExprText(sym))
+
+	// Same-package sibling lookup from inside a braced package_clause body.
+	sibRef, ok := table.ResolveQualified(sbtCtx, []string{"com", "example", "Sibling", "ref"})
+	require.True(t, ok)
+	bracedCats, ok := table.ResolveQualified(scala.EvalContext{File: sibRef.File, Scope: sibRef.Scope}, []string{"Braced", "cats"})
+	require.True(t, ok)
+	assert.Equal(t, `"2.12.0"`, symbolExprText(bracedCats))
+}
+
+func TestSymbolTableTopLevelScala3RenameImports(t *testing.T) {
+	t.Parallel()
+
+	parsed, table := mustBuildTable(t,
+		[]scala.SourceFile{
+			{
+				Path: "build.sbt",
+				Content: []byte(`
+import Versions.cats as catsV
+import Versions.fs2 as _
+import com.example.PkgVersions.circe as circeV, com.example.PkgVersions.ignored as _
+`),
+			},
+		},
+		[]scala.SourceFile{
+			{
+				Path: "project/Versions.scala",
+				Content: []byte(`
+object Versions {
+  val cats = "2.12.0"
+  val fs2 = "3.10.2"
+}
+`),
+			},
+			{
+				Path: "project/PkgVersions.scala",
+				Content: []byte(`
+package com.example
+object PkgVersions {
+  val circe = "0.14.9"
+  val ignored = "0.0.1"
+}
+`),
+			},
+		},
+	)
+
+	sbt := parsed.SbtFiles[0]
+	ctx := table.FileContext(sbt)
+
+	catsSym, ok := table.Resolve(ctx, "catsV")
+	require.True(t, ok)
+	assert.Equal(t, `"2.12.0"`, symbolExprText(catsSym))
+
+	_, ok = table.Resolve(ctx, "cats")
+	assert.False(t, ok)
+
+	_, ok = table.Resolve(ctx, "fs2")
+	assert.False(t, ok)
+
+	circeSym, ok := table.Resolve(ctx, "circeV")
+	require.True(t, ok)
+	assert.Equal(t, `"0.14.9"`, symbolExprText(circeSym))
+
+	_, ok = table.Resolve(ctx, "ignored")
+	assert.False(t, ok)
+
+	_, ok = table.Resolve(ctx, "PkgVersions")
+	assert.False(t, ok)
+
+	// Verify exclusion specs record fs2 and ignored in Excluded and not in Selected.
+	imports := table.FileScopes[sbt].Imports
+	require.Len(t, imports, 4)
+
+	assert.Equal(t, []string{"Versions"}, imports[0].Prefix)
+	assert.Equal(t, map[string]string{"catsV": "cats"}, imports[0].Selected)
+
+	assert.Equal(t, []string{"Versions"}, imports[1].Prefix)
+	assert.Nil(t, imports[1].Selected)
+	assert.Contains(t, imports[1].Excluded, "fs2")
+
+	assert.Equal(t, []string{"com", "example", "PkgVersions"}, imports[2].Prefix)
+	assert.Equal(t, map[string]string{"circeV": "circe"}, imports[2].Selected)
+
+	assert.Equal(t, []string{"com", "example", "PkgVersions"}, imports[3].Prefix)
+	assert.Nil(t, imports[3].Selected)
+	assert.Contains(t, imports[3].Excluded, "ignored")
+}

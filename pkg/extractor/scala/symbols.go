@@ -185,8 +185,67 @@ func (t *SymbolTable) indexContainerChildren(
 			t.indexFunctionDefinition(pf, child, scope, globalTarget, scopePath)
 		case "object_definition", "trait_definition", "class_definition", "package_object":
 			t.indexObjectDefinition(pf, child, scope, globalTarget, scopePath)
+		case "package_clause":
+			t.indexPackageClause(pf, child, scope, globalTarget, scopePath)
 		}
 	}
+}
+
+func (t *SymbolTable) indexPackageClause(
+	pf *ParsedFile,
+	node *treesitter.Node,
+	parentScope *ScopeNode,
+	globalTarget *ScopeNode,
+	parentPath []string,
+) {
+	body := node.ChildByFieldName("body")
+	if body == nil || isErrorOrMissing(body) {
+		return
+	}
+
+	nameNode := node.ChildByFieldName("name")
+	if isErrorOrMissing(nameNode) {
+		return
+	}
+
+	clauseParts := splitQualifiedName(nameNode.Utf8Text(pf.Source))
+	if len(clauseParts) == 0 {
+		return
+	}
+
+	var basePkgPath []string
+	if clauseParts[0] == "_root_" && len(clauseParts) > 1 {
+		clauseParts = clauseParts[1:]
+	} else if globalTarget != nil {
+		basePkgPath = globalTarget.Path
+	}
+
+	nestedPkgPath := append(append([]string(nil), basePkgPath...), clauseParts...)
+	pkgScope, childScopePath := ensureChildScopePath(parentScope, parentPath, clauseParts, pf)
+	pkgScope.Package = nestedPkgPath
+
+	var nestedGlobalTarget *ScopeNode
+	if globalTarget != nil {
+		nestedGlobalTarget = t.ensurePackageScope(nestedPkgPath)
+	}
+
+	t.indexContainerChildren(pf, body, pkgScope, nestedGlobalTarget, childScopePath)
+}
+
+func ensureChildScopePath(parent *ScopeNode, basePath []string, parts []string, file *ParsedFile) (*ScopeNode, []string) {
+	cur := parent
+	curPath := append([]string(nil), basePath...)
+	for _, seg := range parts {
+		curPath = append(curPath, seg)
+		next, ok := cur.Objects[seg]
+		if !ok {
+			next = newScopeNode(seg, curPath, file)
+			cur.Objects[seg] = next
+		}
+		cur = next
+	}
+
+	return cur, curPath
 }
 
 func (t *SymbolTable) indexValDefinition(
@@ -389,14 +448,17 @@ func (t *SymbolTable) resolve(ctx EvalContext, name string, visited map[*ScopeNo
 				if sym, found := t.lookupInScope(sc, name, visited); found {
 					return sym, true
 				}
-				if sym, found := t.lookupViaImports(sc, ctx.File, chain[:i+1], name, visited); found {
+				if sym, found := t.lookupViaImports(sc, ctx.File, name, visited); found {
 					return sym, true
 				}
 			}
 
 			// 2. Same-package siblings in other project/*.scala files.
-			if len(fileScope.Package) > 0 {
-				if pkgScope := t.findPackageScope(fileScope.Package); pkgScope != nil {
+			for i := len(chain) - 1; i >= 0; i-- {
+				if len(chain[i].Package) == 0 {
+					continue
+				}
+				if pkgScope := t.findPackageScope(chain[i].Package); pkgScope != nil {
 					if sym, found := t.lookupInScope(pkgScope, name, visited); found {
 						return sym, true
 					}
@@ -547,7 +609,6 @@ func (t *SymbolTable) lookupInScope(scope *ScopeNode, name string, visited map[*
 func (t *SymbolTable) lookupViaImports(
 	scope *ScopeNode,
 	file *ParsedFile,
-	chain []*ScopeNode,
 	name string,
 	visited map[*ScopeNode]bool,
 ) (*Symbol, bool) {
@@ -558,13 +619,9 @@ func (t *SymbolTable) lookupViaImports(
 	visited[scope] = true
 	defer delete(visited, scope)
 
-	importScopePath := scope.Path
-	if len(chain) > 0 {
-		importScopePath = chain[len(chain)-1].Path
-	}
 	importCtx := EvalContext{
 		File:  file,
-		Scope: importScopePath,
+		Scope: scope.Path,
 	}
 
 	// Check explicit selectors first (later imports shadow earlier ones).
@@ -767,20 +824,32 @@ func splitQualifiedName(raw string) []string {
 }
 
 func extractPackagePath(root *treesitter.Node, src []byte) []string {
+	var pkgPath []string
 	for i := range root.NamedChildCount() {
 		child := root.NamedChild(i)
 		if child == nil || child.Kind() != "package_clause" {
+			continue
+		}
+		if body := child.ChildByFieldName("body"); body != nil && !isErrorOrMissing(body) {
 			continue
 		}
 		nameNode := child.ChildByFieldName("name")
 		if isErrorOrMissing(nameNode) {
 			continue
 		}
+		parts := splitQualifiedName(nameNode.Utf8Text(src))
+		if len(parts) == 0 {
+			continue
+		}
+		if parts[0] == "_root_" && len(parts) > 1 {
+			pkgPath = append([]string(nil), parts[1:]...)
 
-		return splitQualifiedName(nameNode.Utf8Text(src))
+			continue
+		}
+		pkgPath = append(pkgPath, parts...)
 	}
 
-	return nil
+	return pkgPath
 }
 
 func extractExtendsParents(extendsNode *treesitter.Node, src []byte) []string {
@@ -836,14 +905,20 @@ func parseImportDeclaration(node *treesitter.Node, src []byte) []ImportSpec {
 	var curExcluded map[string]struct{}
 
 	flush := func() {
-		if len(curPath) == 0 {
+		if len(curPath) == 0 && !curWildcard && len(curSelected) == 0 && len(curExcluded) == 0 {
 			return
 		}
-		if curPath[0] == "_root_" && len(curPath) > 1 {
+		if len(curPath) > 1 && curPath[0] == "_root_" {
 			curPath = curPath[1:]
 		}
 
 		if curWildcard || len(curSelected) > 0 || len(curExcluded) > 0 {
+			if len(curSelected) == 0 {
+				curSelected = nil
+			}
+			if len(curExcluded) == 0 {
+				curExcluded = nil
+			}
 			specs = append(specs, ImportSpec{
 				Prefix:   append([]string(nil), curPath...),
 				Wildcard: curWildcard,
@@ -882,6 +957,14 @@ func parseImportDeclaration(node *treesitter.Node, src []byte) []ImportSpec {
 			curWildcard = true
 		case "namespace_selectors":
 			curSelected, curExcluded, curWildcard = parseNamespaceSelectors(child, src)
+		case "arrow_renamed_identifier", "as_renamed_identifier":
+			if curSelected == nil {
+				curSelected = make(map[string]string)
+			}
+			if curExcluded == nil {
+				curExcluded = make(map[string]struct{})
+			}
+			applyRenamedSelector(child, src, curSelected, curExcluded)
 		}
 	}
 	flush()
@@ -907,22 +990,7 @@ func parseNamespaceSelectors(node *treesitter.Node, src []byte) (map[string]stri
 		case "namespace_wildcard":
 			wildcard = true
 		case "arrow_renamed_identifier", "as_renamed_identifier":
-			origNode := child.ChildByFieldName("name")
-			aliasNode := child.ChildByFieldName("alias")
-			if isErrorOrMissing(origNode) || isErrorOrMissing(aliasNode) {
-				continue
-			}
-			orig := unquoteIdentifier(origNode.Utf8Text(src))
-			if aliasNode.Kind() == "wildcard" {
-				excluded[orig] = struct{}{}
-			} else {
-				alias := unquoteIdentifier(aliasNode.Utf8Text(src))
-				selected[alias] = orig
-				// Renaming orig => alias hides orig from a sibling wildcard selector.
-				if alias != orig {
-					excluded[orig] = struct{}{}
-				}
-			}
+			applyRenamedSelector(child, src, selected, excluded)
 		}
 	}
 
@@ -934,6 +1002,32 @@ func parseNamespaceSelectors(node *treesitter.Node, src []byte) (map[string]stri
 	}
 
 	return selected, excluded, wildcard
+}
+
+func applyRenamedSelector(
+	node *treesitter.Node,
+	src []byte,
+	selected map[string]string,
+	excluded map[string]struct{},
+) {
+	origNode := node.ChildByFieldName("name")
+	aliasNode := node.ChildByFieldName("alias")
+	if isErrorOrMissing(origNode) || isErrorOrMissing(aliasNode) {
+		return
+	}
+	orig := unquoteIdentifier(origNode.Utf8Text(src))
+	if aliasNode.Kind() == "wildcard" {
+		excluded[orig] = struct{}{}
+
+		return
+	}
+
+	alias := unquoteIdentifier(aliasNode.Utf8Text(src))
+	selected[alias] = orig
+	// Renaming orig => alias hides orig from a sibling wildcard selector.
+	if alias != orig {
+		excluded[orig] = struct{}{}
+	}
 }
 
 func unwrapParensOrSingleBlock(node *treesitter.Node) *treesitter.Node {
