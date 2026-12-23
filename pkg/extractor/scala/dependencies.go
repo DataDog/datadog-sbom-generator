@@ -162,13 +162,18 @@ func (b *configBuckets) bucket(key string) *[]extractedDep {
 	return &s
 }
 
-func (b *configBuckets) stampUnassigned(items []extractedDep) {
+func (b *configBuckets) stamp(dep *extractedDep) {
+	b.nextSeq++
+	dep.seq = b.nextSeq
+}
+
+func (b *configBuckets) stampAll(items []extractedDep) []extractedDep {
 	for i := range items {
-		if items[i].seq == 0 {
-			b.nextSeq++
-			items[i].seq = b.nextSeq
-		}
+		b.nextSeq++
+		items[i].seq = b.nextSeq
 	}
+
+	return items
 }
 
 func (b *configBuckets) flatten() []extractedDep {
@@ -327,17 +332,17 @@ func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *conf
 	switch op {
 	case "+=":
 		if dep, ok := d.parseAndResolveDep(rhsRef, ctx, defaultGroups, isConstraint); ok {
+			buckets.stamp(&dep)
 			*dst = append(*dst, dep)
 		}
 	case "++=":
 		items := d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint)
-		*dst = append(*dst, items...)
+		*dst = append(*dst, buckets.stampAll(items)...)
 	case ":=":
-		*dst = d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint)
+		*dst = buckets.stampAll(d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint))
 	case "~=":
-		d.applyTransform(rhsRef, ctx, defaultGroups, isConstraint, dst)
+		d.applyTransform(rhsRef, ctx, defaultGroups, isConstraint, buckets, dst)
 	}
-	buckets.stampUnassigned(*dst)
 }
 
 func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool) []extractedDep {
@@ -356,7 +361,7 @@ func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGrou
 	return out
 }
 
-func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool, dst *[]extractedDep) {
+func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool, buckets *configBuckets, dst *[]extractedDep) {
 	param, body, ok := parseUnaryMapper(rhsRef.Node, rhsRef.File.Source)
 	if !ok {
 		d.warnAt(rhsRef.File, rhsRef.Node, "skipping unrecognized ~= dependency transform")
@@ -386,12 +391,12 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 			switch op.Utf8Text(rhsRef.File.Source) {
 			case "++":
 				if matchesParam(left) {
-					*dst = append(*dst, d.evalDepSeq(rhsRef.withNode(right), ctx, defaultGroups, isConstraint)...)
+					*dst = append(*dst, buckets.stampAll(d.evalDepSeq(rhsRef.withNode(right), ctx, defaultGroups, isConstraint))...)
 
 					return
 				}
 				if matchesParam(right) {
-					added := d.evalDepSeq(rhsRef.withNode(left), ctx, defaultGroups, isConstraint)
+					added := buckets.stampAll(d.evalDepSeq(rhsRef.withNode(left), ctx, defaultGroups, isConstraint))
 					*dst = append(added, *dst...)
 
 					return
@@ -399,6 +404,7 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 			case ":+":
 				if matchesParam(left) {
 					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(right), ctx, defaultGroups, isConstraint); ok {
+						buckets.stamp(&dep)
 						*dst = append(*dst, dep)
 					}
 
@@ -407,6 +413,7 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 			case "+:", "::":
 				if matchesParam(right) {
 					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(left), ctx, defaultGroups, isConstraint); ok {
+						buckets.stamp(&dep)
 						*dst = append([]extractedDep{dep}, *dst...)
 					}
 
@@ -447,6 +454,7 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 			var next []extractedDep
 			for _, item := range refs {
 				if dep, ok := d.parseAndResolveDep(item, ctx, defaultGroups, isConstraint); ok {
+					buckets.stamp(&dep)
 					next = append(next, dep)
 				}
 			}
