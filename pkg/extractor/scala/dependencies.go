@@ -1269,11 +1269,50 @@ func intersectExclusions(existing, incoming []string) []string {
 		return nil
 	}
 	var common []string
-	for _, excl := range existing {
-		if slices.Contains(incoming, excl) && !slices.Contains(common, excl) {
-			common = append(common, excl)
+	for _, left := range existing {
+		for _, right := range incoming {
+			if merged, ok := intersectExclusionRule(left, right); ok && !slices.Contains(common, merged) {
+				common = append(common, merged)
+			}
 		}
 	}
+	slices.Sort(common)
 
 	return common
+}
+
+func intersectExclusionRule(left, right string) (string, bool) {
+	lOrg, lName, lOK := strings.Cut(left, ":")
+	rOrg, rName, rOK := strings.Cut(right, ":")
+	if !lOK || !rOK {
+		if left == right {
+			return left, true
+		}
+
+		return "", false
+	}
+	org, ok := intersectExclusionSegment(lOrg, rOrg)
+	if !ok {
+		return "", false
+	}
+	name, ok := intersectExclusionSegment(lName, rName)
+	if !ok {
+		return "", false
+	}
+
+	return org + ":" + name, true
+}
+
+func intersectExclusionSegment(a, b string) (string, bool) {
+	if a == "" || b == "" {
+		return "", false
+	}
+	if a == "*" {
+		return b, true
+	}
+	if b == "*" || a == b {
+		return a, true
+	}
+
+	return "", false
 }

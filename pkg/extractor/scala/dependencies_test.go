@@ -495,14 +495,25 @@ ThisBuild / scalaVersion := "2.13.14"
 lazy val modA = (project in file("mod-a")).settings(
   libraryDependencies ++= Seq(
     ("com.example" % "only-a-excludes" % "1.0.0").exclude("commons-logging", "commons-logging"),
-    ("com.example" % "partial-overlap" % "1.0.0").exclude("a", "b").exclude("c", "d")
+    ("com.example" % "partial-overlap" % "1.0.0").exclude("a", "b").exclude("c", "d"),
+    ("com.example" % "wildcard-exact" % "1.0.0").excludeAll(
+      ExclusionRule(organization = "log4j"),
+      ExclusionRule(name = "slf4j-api")
+    ),
+    ("com.example" % "cross-wildcard" % "1.0.0").excludeAll(ExclusionRule(organization = "log4j")),
+    ("com.example" % "full-wildcard" % "1.0.0").excludeAll(ExclusionRule("*", "*"))
   )
 )
 
 lazy val modB = (project in file("mod-b")).settings(
   libraryDependencies ++= Seq(
     "com.example" % "only-a-excludes" % "1.0.0",
-    ("com.example" % "partial-overlap" % "1.0.0").exclude("c", "d").exclude("e", "f")
+    ("com.example" % "partial-overlap" % "1.0.0").exclude("c", "d").exclude("e", "f"),
+    ("com.example" % "wildcard-exact" % "1.0.0")
+      .exclude("log4j", "log4j")
+      .exclude("org.slf4j", "slf4j-api"),
+    ("com.example" % "cross-wildcard" % "1.0.0").excludeAll(ExclusionRule(name = "log4j")),
+    ("com.example" % "full-wildcard" % "1.0.0").exclude("a", "b")
   )
 )
 `,
@@ -519,6 +530,18 @@ lazy val modB = (project in file("mod-b")).settings(
 		overlap, ok := findPkg(pkgs, "com.example:partial-overlap", false)
 		require.True(t, ok)
 		assert.Equal(t, []string{"c:d"}, overlap.Exclusions)
+
+		wildcardExact, ok := findPkg(pkgs, "com.example:wildcard-exact", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"log4j:log4j", "org.slf4j:slf4j-api"}, wildcardExact.Exclusions)
+
+		crossWildcard, ok := findPkg(pkgs, "com.example:cross-wildcard", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"log4j:log4j"}, crossWildcard.Exclusions)
+
+		fullWildcard, ok := findPkg(pkgs, "com.example:full-wildcard", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"a:b"}, fullWildcard.Exclusions)
 	})
 
 	t.Run("Ivy dynamic ranges route to VersionRange with empty Version", func(t *testing.T) {
