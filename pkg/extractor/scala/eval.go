@@ -511,7 +511,7 @@ func parseUnaryMapper(node *treesitter.Node, src []byte) (string, *treesitter.No
 
 		return parseCaseClause(clauses[0], src)
 	default:
-		if countFreeWildcards(node) == 1 {
+		if countFreeWildcards(node, src) == 1 {
 			return "_", node, true
 		}
 
@@ -652,7 +652,7 @@ func parseCaseClause(clause *treesitter.Node, src []byte) (string, *treesitter.N
 	return param, bodyNodes[0], true
 }
 
-func countFreeWildcards(node *treesitter.Node) int {
+func countFreeWildcards(node *treesitter.Node, src []byte) int {
 	if node == nil {
 		return 0
 	}
@@ -664,14 +664,28 @@ func countFreeWildcards(node *treesitter.Node) int {
 	case "ascription_expression", "vararg":
 		children := collectCallArgs(node)
 		if len(children) >= 1 {
-			return countFreeWildcards(children[0])
+			return countFreeWildcards(children[0], src)
 		}
 
 		return 0
+	case "call_expression":
+		fn := node.ChildByFieldName("function")
+		if fn != nil && fn.Kind() == "generic_function" {
+			fn = fn.ChildByFieldName("function")
+		}
+		if fn != nil && fn.Kind() == "field_expression" {
+			if field := fn.ChildByFieldName("field"); field != nil {
+				switch stripBackticks(field.Utf8Text(src)) {
+				case "map", "flatMap", "filter", "filterNot", "collect", "foreach":
+					// Higher-order method arguments introduce their own placeholder lambda scope.
+					return countFreeWildcards(fn, src)
+				}
+			}
+		}
 	}
 	total := 0
 	for i := range node.NamedChildCount() {
-		total += countFreeWildcards(node.NamedChild(i))
+		total += countFreeWildcards(node.NamedChild(i), src)
 	}
 
 	return total

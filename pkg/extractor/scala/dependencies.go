@@ -1,0 +1,1240 @@
+package scala
+
+import (
+	"cmp"
+	"slices"
+	"unicode"
+
+	"github.com/DataDog/datadog-sbom-generator/internal/utility/converter"
+	"github.com/DataDog/datadog-sbom-generator/pkg/extractor"
+	"github.com/DataDog/datadog-sbom-generator/pkg/models"
+	"github.com/DataDog/datadog-sbom-generator/pkg/reporter"
+	treesitter "github.com/tree-sitter/go-tree-sitter"
+)
+
+type extractedDep struct {
+	org           string
+	rawArtifact   string
+	operator      string
+	crossVersion  crossVersionKind
+	name          string
+	version       string
+	versionRange  string
+	depGroups     []string
+	exclusions    []string
+	lhsScope      string
+	blockLoc      models.FilePosition
+	namespaceLoc  *models.FilePosition
+	nameLoc       *models.FilePosition
+	versionLoc    *models.FilePosition
+	isConstraint  bool
+}
+
+type parsedModule struct {
+	org          string
+	orgFile      *ParsedFile
+	orgNode      *treesitter.Node
+	artifact     string
+	artifactFile *ParsedFile
+	artifactNode *treesitter.Node
+	operator     string
+	version      string
+	versionFile  *ParsedFile
+	versionNode  *treesitter.Node
+	hasVersion   bool
+	crossVersion crossVersionKind
+	hasScope     bool
+	depGroups    []string
+	exclusions   []string
+	skipped      bool
+}
+
+type depExtractor struct {
+	build  *ParsedBuild
+	eval   *Evaluator
+	idx    *ProjectIndex
+	rep    reporter.Reporter
+	isSbt2 bool
+}
+
+type targetEvalCtx struct {
+	eval         *Evaluator
+	scalaVersion string
+	platform     Platform
+	isSbt2       bool
+}
+
+var harmlessModuleModifiers = map[string]bool{
+	"intransitive":  true,
+	"notTransitive": true,
+	"withSources":   true,
+	"withJavadoc":   true,
+	"force":         true,
+	"changing":      true,
+	"classifier":    true,
+	"from":          true,
+	"artifacts":     true,
+	"extra":         true,
+	"inhibitIvy":    true,
+	"sources":       true,
+	"javadoc":       true,
+}
+
+// ExtractDependencies statically extracts direct Maven-ecosystem dependencies,
+// version overrides, and implicit Scala runtime libraries from an sbt build.
+func ExtractDependencies(build *ParsedBuild, r reporter.Reporter) []extractor.PackageDetails {
+	if build == nil {
+		return nil
+	}
+	st := NewSymbolTable(build)
+	eval := NewEvaluator(st)
+	idx := NewProjectIndex(build, eval)
+	de := &depExtractor{
+		build:  build,
+		eval:   eval,
+		idx:    idx,
+		rep:    r,
+		isSbt2: build.Root.BuildProperties.IsSbt2(),
+	}
+
+	return de.extractAll()
+}
+
+func (d *depExtractor) warnAt(pf *ParsedFile, node *treesitter.Node, format string, args ...any) {
+	if d.rep == nil {
+		return
+	}
+	path := "<unknown>"
+	line := 1
+	if pf != nil && pf.Path != "" {
+		path = pf.Path
+	}
+	if node != nil {
+		line = int(node.StartPosition().Row) + 1
+	}
+	prefixArgs := append([]any{path, line}, args...)
+	d.rep.Warnf("sbt: %s:%d: "+format+"\n", prefixArgs...)
+}
+
+func (d *depExtractor) extractAll() []extractor.PackageDetails {
+	var all []extractedDep
+
+	subs := d.idx.Subprojects()
+	if len(subs) == 0 {
+		all = append(all, d.extractForProject("", false, nil)...)
+	} else {
+		hasRootSubproject := false
+		for i := range subs {
+			sp := &subs[i]
+			if sp.Dir == "." {
+				hasRootSubproject = true
+			}
+			all = append(all, d.extractForProject(sp.ID, sp.Dir == ".", sp)...)
+		}
+		if !hasRootSubproject && len(d.idx.RootSettings()) > 0 {
+			all = append(all, d.extractForProject("", false, nil)...)
+		}
+	}
+
+	return deduplicateAndBuildPackages(all)
+}
+
+func (d *depExtractor) extractForProject(projectID string, includeRoot bool, sp *Subproject) []extractedDep {
+	baseSV, baseSVRef, hasBaseSV := d.idx.ScalaVersionWithRef(projectID)
+	baseAutoScala := d.idx.AutoScalaLibrary(projectID)
+	platforms := d.idx.Platforms(projectID)
+	if len(platforms) == 0 {
+		platforms = []Platform{PlatformJVM}
+	}
+
+	var baseSettings []ExprRef
+	baseSettings = append(baseSettings, d.idx.GlobalSettings()...)
+	baseSettings = append(baseSettings, d.idx.ThisBuildSettings()...)
+	if projectID == "" || includeRoot {
+		baseSettings = append(baseSettings, d.idx.RootSettings()...)
+	}
+	if projectID != "" {
+		baseSettings = append(baseSettings, d.idx.ProjectSettings(projectID)...)
+	}
+
+	var out []extractedDep
+	for _, plat := range platforms {
+		sv, svRef, hasSV := baseSV, baseSVRef, hasBaseSV
+		autoScala := baseAutoScala
+		settings := append([]ExprRef(nil), baseSettings...)
+		if sp != nil && len(sp.PlatformSettings[plat]) > 0 {
+			platSettings := sp.PlatformSettings[plat]
+			sv, svRef, hasSV, autoScala = d.applyPlatformOverrides(platSettings, sv, svRef, hasSV, autoScala)
+			settings = append(settings, platSettings...)
+		}
+
+		ctx := targetEvalCtx{
+			eval:         d.eval.WithScalaVersion(sv),
+			scalaVersion: sv,
+			platform:     plat,
+			isSbt2:       d.isSbt2,
+		}
+
+		var deps []extractedDep
+		var overrides []extractedDep
+		for _, setting := range settings {
+			d.processSetting(setting, ctx, &deps, &overrides)
+		}
+
+		if autoScala && hasSV && sv != "" {
+			if implicitDep, ok := buildImplicitScalaDep(sv, svRef, deps); ok {
+				deps = append(deps, implicitDep)
+			}
+		}
+
+		out = append(out, deps...)
+		out = append(out, overrides...)
+	}
+
+	return out
+}
+
+func (d *depExtractor) applyPlatformOverrides(platSettings []ExprRef, sv string, svRef ExprRef, hasSV bool, autoScala bool) (string, ExprRef, bool, bool) {
+	for _, ref := range platSettings {
+		node := unwrapExpr(ref.Node)
+		if node == nil || node.Kind() != "infix_expression" {
+			continue
+		}
+		op := node.ChildByFieldName("operator")
+		if op == nil || op.Utf8Text(ref.File.Source) != ":=" {
+			continue
+		}
+		info, ok := d.idx.parseSettingKeyInfo(ref.File, ref.Scope, node.ChildByFieldName("left"))
+		if !ok {
+			continue
+		}
+		rhs := node.ChildByFieldName("right")
+		switch info.key {
+		case "scalaVersion":
+			if v, vf, vn, resolved := d.eval.EvalRefStringWithNode(ExprRef{Node: rhs, File: ref.File, Scope: ref.Scope}); resolved && v != "" {
+				sv, svRef, hasSV = v, ExprRef{Node: vn, File: vf, Scope: ref.Scope}, true
+			}
+		case "autoScalaLibrary":
+			if b, resolved := d.idx.evalBool(ref.File, ref.Scope, rhs, 0, make(map[*Binding]bool)); resolved {
+				autoScala = b
+			}
+		}
+	}
+
+	return sv, svRef, hasSV, autoScala
+}
+
+func buildImplicitScalaDep(scalaVersion string, svRef ExprRef, explicitDeps []extractedDep) (extractedDep, bool) {
+	artifact := "scala-library"
+	if isScala3Version(scalaVersion) {
+		artifact = "scala3-library_" + scalaBinaryVersion(scalaVersion)
+	}
+	fullName := "org.scala-lang:" + artifact
+	for _, dep := range explicitDeps {
+		if dep.name == fullName {
+			return extractedDep{}, false
+		}
+	}
+	blockLoc := nodeFilePosition(svRef.File, svRef.Node)
+	var versionLoc *models.FilePosition
+	if blockLoc.IsStartSet() {
+		vl := blockLoc
+		versionLoc = &vl
+	}
+
+	return extractedDep{
+		org:        "org.scala-lang",
+		rawArtifact: artifact,
+		operator:   "%",
+		name:       fullName,
+		version:    scalaVersion,
+		blockLoc:   blockLoc,
+		versionLoc: versionLoc,
+	}, true
+}
+
+func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *[]extractedDep, overrides *[]extractedDep) {
+	if ref.File == nil || ref.Node == nil {
+		return
+	}
+	node := unwrapExpr(ref.Node)
+	if node == nil || node.HasError() || node.Kind() != "infix_expression" {
+		return
+	}
+	opNode := node.ChildByFieldName("operator")
+	if opNode == nil {
+		return
+	}
+	op := opNode.Utf8Text(ref.File.Source)
+	if op != "+=" && op != "++=" && op != ":=" && op != "~=" {
+		return
+	}
+
+	info, ok := d.idx.parseSettingKeyInfo(ref.File, ref.Scope, node.ChildByFieldName("left"))
+	if !ok {
+		return
+	}
+
+	var dst *[]extractedDep
+	var isConstraint bool
+	switch info.key {
+	case "libraryDependencies":
+		dst = deps
+	case "dependencyOverrides":
+		dst = overrides
+		isConstraint = true
+	default:
+		// Explicitly ignore mimaPreviousArtifacts and all non-dependency keys.
+		return
+	}
+
+	var defaultGroups []string
+	if info.configScope != "" {
+		if groups, ok := d.resolveConfigScope(info.configRef, ctx); ok {
+			defaultGroups = groups
+		} else {
+			defaultGroups = mapScopeToDepGroups(info.configScope)
+		}
+	}
+	lhsScope := info.configScope
+	rhsRef := ExprRef{Node: node.ChildByFieldName("right"), File: ref.File, Scope: ref.Scope, Env: ref.Env}
+
+	switch op {
+	case "+=":
+		if dep, ok := d.parseAndResolveDep(rhsRef, ctx, defaultGroups, lhsScope, isConstraint); ok {
+			*dst = append(*dst, dep)
+		}
+	case "++=":
+		items := d.evalDepSeq(rhsRef, ctx, defaultGroups, lhsScope, isConstraint)
+		*dst = append(*dst, items...)
+	case ":=":
+		items := d.evalDepSeq(rhsRef, ctx, defaultGroups, lhsScope, isConstraint)
+		if lhsScope == "" {
+			*dst = items
+		} else {
+			filtered := (*dst)[:0]
+			for _, existing := range *dst {
+				if existing.lhsScope != lhsScope {
+					filtered = append(filtered, existing)
+				}
+			}
+			*dst = append(filtered, items...)
+		}
+	case "~=":
+		d.applyTransform(rhsRef, ctx, defaultGroups, lhsScope, isConstraint, dst)
+	}
+}
+
+func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGroups []string, lhsScope string, isConstraint bool) []extractedDep {
+	refs, ok := ctx.eval.EvalRefExprSeq(seqRef)
+	if !ok {
+		d.warnAt(seqRef.File, seqRef.Node, "skipping unresolvable dependency sequence expression")
+		return nil
+	}
+	out := make([]extractedDep, 0, len(refs))
+	for _, item := range refs {
+		if dep, ok := d.parseAndResolveDep(item, ctx, defaultGroups, lhsScope, isConstraint); ok {
+			out = append(out, dep)
+		}
+	}
+
+	return out
+}
+
+func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, defaultGroups []string, lhsScope string, isConstraint bool, dst *[]extractedDep) {
+	param, body, ok := parseUnaryMapper(rhsRef.Node, rhsRef.File.Source)
+	if !ok {
+		d.warnAt(rhsRef.File, rhsRef.Node, "skipping unrecognized ~= dependency transform")
+		return
+	}
+	body = unwrapExpr(body)
+	if body == nil {
+		d.warnAt(rhsRef.File, rhsRef.Node, "skipping unrecognized ~= dependency transform")
+		return
+	}
+
+	matchesParam := func(n *treesitter.Node) bool {
+		n = unwrapExpr(n)
+		if n == nil {
+			return false
+		}
+		if param == "_" {
+			return n.Kind() == "wildcard"
+		}
+
+		return isIdent(n, rhsRef.File.Source, param)
+	}
+
+	if body.Kind() == "infix_expression" {
+		if op := body.ChildByFieldName("operator"); op != nil {
+			left, right := body.ChildByFieldName("left"), body.ChildByFieldName("right")
+			switch op.Utf8Text(rhsRef.File.Source) {
+			case "++":
+				if matchesParam(left) {
+					*dst = append(*dst, d.evalDepSeq(rhsRef.withNode(right), ctx, defaultGroups, lhsScope, isConstraint)...)
+					return
+				}
+				if matchesParam(right) {
+					added := d.evalDepSeq(rhsRef.withNode(left), ctx, defaultGroups, lhsScope, isConstraint)
+					*dst = append(added, *dst...)
+					return
+				}
+			case ":+":
+				if matchesParam(left) {
+					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(right), ctx, defaultGroups, lhsScope, isConstraint); ok {
+						*dst = append(*dst, dep)
+					}
+					return
+				}
+			case "+:", "::":
+				if matchesParam(right) {
+					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(left), ctx, defaultGroups, lhsScope, isConstraint); ok {
+						*dst = append([]extractedDep{dep}, *dst...)
+					}
+					return
+				}
+			case "map":
+				if matchesParam(left) && d.applyMapModifierTransform(rhsRef.withNode(right), ctx, dst) {
+					return
+				}
+			}
+		}
+	}
+
+	if body.Kind() == "call_expression" {
+		fn := body.ChildByFieldName("function")
+		if fn != nil && fn.Kind() == "generic_function" {
+			fn = fn.ChildByFieldName("function")
+		}
+		if fn != nil && fn.Kind() == "field_expression" &&
+			isIdent(fn.ChildByFieldName("field"), rhsRef.File.Source, "map") &&
+			matchesParam(fn.ChildByFieldName("value")) {
+			argsNode := body.ChildByFieldName("arguments")
+			var fnArg *treesitter.Node
+			if argsNode != nil && argsNode.Kind() == "case_block" {
+				fnArg = argsNode
+			} else if args := collectCallArgs(argsNode); len(args) == 1 {
+				fnArg = args[0]
+			}
+			if fnArg != nil && d.applyMapModifierTransform(rhsRef.withNode(fnArg), ctx, dst) {
+				return
+			}
+		}
+	}
+
+	// Constant replacement like `_ => Seq(...)` where body does not reference param.
+	if !nodeMentionsParam(body, rhsRef.File.Source, param) {
+		if refs, ok := ctx.eval.EvalRefExprSeq(rhsRef.withNode(body)); ok {
+			var next []extractedDep
+			for _, item := range refs {
+				if dep, ok := d.parseAndResolveDep(item, ctx, defaultGroups, lhsScope, isConstraint); ok {
+					next = append(next, dep)
+				}
+			}
+			*dst = next
+			return
+		}
+	}
+
+	d.warnAt(rhsRef.File, rhsRef.Node, "skipping unrecognized ~= dependency transform")
+}
+
+func nodeMentionsParam(node *treesitter.Node, src []byte, param string) bool {
+	if node == nil {
+		return false
+	}
+	if param == "_" && node.Kind() == "wildcard" {
+		return true
+	}
+	if param != "_" && isIdent(node, src, param) {
+		return true
+	}
+	for i := range node.NamedChildCount() {
+		if nodeMentionsParam(node.NamedChild(i), src, param) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCtx, dst *[]extractedDep) bool {
+	param, body, ok := parseUnaryMapper(fnRef.Node, fnRef.File.Source)
+	if !ok {
+		return false
+	}
+	var extraExclusions []string
+	var hasScope bool
+	var extraGroups []string
+	var extraCV crossVersionKind
+
+	cur := unwrapExpr(body)
+	for cur != nil {
+		if (param == "_" && cur.Kind() == "wildcard") || (param != "_" && isIdent(cur, fnRef.File.Source, param)) {
+			for i := range *dst {
+				dep := &(*dst)[i]
+				for _, excl := range extraExclusions {
+					if !slices.Contains(dep.exclusions, excl) {
+						dep.exclusions = append(dep.exclusions, excl)
+					}
+				}
+				if hasScope {
+					dep.depGroups = append([]string(nil), extraGroups...)
+				}
+				if extraCV != crossVersionDefault {
+					if resolvedArt, ok := resolveArtifactName(dep.rawArtifact, dep.operator, extraCV, ctx.scalaVersion, ctx.platform, ctx.isSbt2); ok {
+						dep.crossVersion = extraCV
+						dep.name = dep.org + ":" + resolvedArt
+					}
+				}
+			}
+
+			return true
+		}
+		next, modExcl, modHasScope, modGroups, modCV, peeled := d.peelSingleModifier(fnRef.withNode(cur), ctx)
+		if !peeled {
+			return false
+		}
+		extraExclusions = append(modExcl, extraExclusions...)
+		if modHasScope && !hasScope {
+			hasScope = true
+			extraGroups = modGroups
+		}
+		if modCV != crossVersionDefault && extraCV == crossVersionDefault {
+			extraCV = modCV
+		}
+		cur = unwrapExpr(next)
+	}
+
+	return false
+}
+
+func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaultGroups []string, lhsScope string, isConstraint bool) (extractedDep, bool) {
+	if ref.File == nil || ref.Node == nil {
+		return extractedDep{}, false
+	}
+	pm, ok := d.parseModuleExpr(ref, ctx, 0, make(map[*Binding]bool))
+	if pm.skipped {
+		return extractedDep{}, false
+	}
+	if !ok || !pm.hasVersion || pm.org == "" || pm.artifact == "" || pm.version == "" {
+		d.warnAt(ref.File, ref.Node, "skipping unresolvable dependency expression")
+		return extractedDep{}, false
+	}
+
+	resolvedArtifact, ok := resolveArtifactName(pm.artifact, pm.operator, pm.crossVersion, ctx.scalaVersion, ctx.platform, ctx.isSbt2)
+	if !ok {
+		d.warnAt(ref.File, ref.Node, "skipping cross-versioned dependency %s:%s because scalaVersion could not be resolved", pm.org, pm.artifact)
+		return extractedDep{}, false
+	}
+
+	var depGroups []string
+	if !isConstraint {
+		if pm.hasScope {
+			depGroups = pm.depGroups
+		} else if len(defaultGroups) > 0 {
+			depGroups = append([]string(nil), defaultGroups...)
+		}
+	}
+
+	version, versionRange := pm.version, ""
+	if isIvyDynamicVersion(pm.version) {
+		version, versionRange = "", pm.version
+	}
+
+	blockNode := unwrapExpr(ref.Node)
+	if blockNode == nil {
+		blockNode = ref.Node
+	}
+
+	return extractedDep{
+		org:          pm.org,
+		rawArtifact:  pm.artifact,
+		operator:     pm.operator,
+		crossVersion: pm.crossVersion,
+		name:         pm.org + ":" + resolvedArtifact,
+		version:      version,
+		versionRange: versionRange,
+		depGroups:    depGroups,
+		exclusions:   pm.exclusions,
+		lhsScope:     lhsScope,
+		blockLoc:     nodeFilePosition(ref.File, blockNode),
+		namespaceLoc: nodeFilePositionPtr(pm.orgFile, pm.orgNode),
+		nameLoc:      nodeFilePositionPtr(pm.artifactFile, pm.artifactNode),
+		versionLoc:   nodeFilePositionPtr(pm.versionFile, pm.versionNode),
+		isConstraint: isConstraint,
+	}, true
+}
+
+func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int, visiting map[*Binding]bool) (parsedModule, bool) {
+	if ref.File == nil || ref.Node == nil || depth >= maxEvalDepth {
+		return parsedModule{}, false
+	}
+	node := unwrapExpr(ref.Node)
+	if node == nil || node.HasError() {
+		return parsedModule{}, false
+	}
+	src := ref.File.Source
+
+	switch node.Kind() {
+	case "call_expression":
+		fn := node.ChildByFieldName("function")
+		if hasPathSuffix(fn, src, "compilerPlugin") {
+			return parsedModule{skipped: true}, false
+		}
+		if inner, ok := unwrapDefSetting(node, src); ok {
+			return d.parseModuleExpr(ref.withNode(inner), ctx, depth+1, visiting)
+		}
+		if b, ok := ctx.eval.resolveZeroArgCall(ref.File, ref.Scope, node); ok {
+			if visiting[b] {
+				return parsedModule{}, false
+			}
+			visiting[b] = true
+			defer delete(visiting, b)
+
+			return d.parseModuleExpr(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
+		}
+		if next, modExcl, modHasScope, modGroups, modCV, peeled := d.peelSingleModifier(ref.withNode(node), ctx); peeled {
+			pm, ok := d.parseModuleExpr(ref.withNode(next), ctx, depth+1, visiting)
+			if !ok || pm.skipped {
+				return pm, ok
+			}
+			applyPeeledModifiers(&pm, modExcl, modHasScope, modGroups, modCV)
+
+			return pm, true
+		}
+	case "wildcard":
+		if bound, ok := ref.Env["_"]; ok {
+			return d.parseModuleExpr(bound, ctx, depth+1, visiting)
+		}
+	case "identifier", "field_expression":
+		if node.Kind() == "identifier" {
+			if bound, ok := ref.Env[stripBackticks(node.Utf8Text(src))]; ok {
+				return d.parseModuleExpr(bound, ctx, depth+1, visiting)
+			}
+		}
+		if b, ok := ctx.eval.resolveRef(ref.File, ref.Scope, node); ok {
+			if visiting[b] {
+				return parsedModule{}, false
+			}
+			visiting[b] = true
+			defer delete(visiting, b)
+
+			return d.parseModuleExpr(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
+		}
+		if node.Kind() == "field_expression" {
+			field := node.ChildByFieldName("field")
+			recv := node.ChildByFieldName("value")
+			if isIdent(field, src, "value") {
+				return d.parseModuleExpr(ref.withNode(recv), ctx, depth+1, visiting)
+			}
+			if field != nil && harmlessModuleModifiers[stripBackticks(field.Utf8Text(src))] {
+				return d.parseModuleExpr(ref.withNode(recv), ctx, depth+1, visiting)
+			}
+		}
+	case "postfix_expression":
+		if op := node.ChildByFieldName("operator"); op != nil && harmlessModuleModifiers[stripBackticks(op.Utf8Text(src))] {
+			return d.parseModuleExpr(ref.withNode(node.ChildByFieldName("operand")), ctx, depth+1, visiting)
+		}
+	case "infix_expression":
+		opNode := node.ChildByFieldName("operator")
+		if opNode == nil {
+			return parsedModule{}, false
+		}
+		op := stripBackticks(opNode.Utf8Text(src))
+		left, right := node.ChildByFieldName("left"), node.ChildByFieldName("right")
+		switch op {
+		case "%%", "%%%":
+			org, orgF, orgN, okOrg := ctx.eval.EvalRefStringWithNode(ref.withNode(left))
+			art, artF, artN, okArt := ctx.eval.EvalRefStringWithNode(ref.withNode(right))
+			if !okOrg || !okArt || org == "" || art == "" {
+				return parsedModule{}, false
+			}
+
+			return parsedModule{
+				org: org, orgFile: orgF, orgNode: orgN,
+				artifact: art, artifactFile: artF, artifactNode: artN,
+				operator: op,
+			}, true
+		case "%":
+			// Could be: (1) org % artifact, (2) (org %/%%/%%% artifact) % version, or (3) moduleID % scope.
+			if leftMod, ok := d.parseModuleExpr(ref.withNode(left), ctx, depth+1, visiting); ok || leftMod.skipped {
+				if leftMod.skipped {
+					return leftMod, false
+				}
+				if !leftMod.hasVersion {
+					ver, verF, verN, okVer := ctx.eval.EvalRefStringWithNode(ref.withNode(right))
+					if !okVer || ver == "" {
+						return parsedModule{}, false
+					}
+					leftMod.version = ver
+					leftMod.versionFile = verF
+					leftMod.versionNode = verN
+					leftMod.hasVersion = true
+
+					return leftMod, true
+				}
+				groups, okScope := d.resolveConfigScope(ref.withNode(right), ctx)
+				if !okScope {
+					return parsedModule{}, false
+				}
+				leftMod.hasScope = true
+				leftMod.depGroups = groups
+
+				return leftMod, true
+			}
+			org, orgF, orgN, okOrg := ctx.eval.EvalRefStringWithNode(ref.withNode(left))
+			art, artF, artN, okArt := ctx.eval.EvalRefStringWithNode(ref.withNode(right))
+			if !okOrg || !okArt || org == "" || art == "" {
+				return parsedModule{}, false
+			}
+
+			return parsedModule{
+				org: org, orgFile: orgF, orgNode: orgN,
+				artifact: art, artifactFile: artF, artifactNode: artN,
+				operator: "%",
+			}, true
+		default:
+			if next, modExcl, modHasScope, modGroups, modCV, peeled := d.peelSingleModifier(ref.withNode(node), ctx); peeled {
+				pm, ok := d.parseModuleExpr(ref.withNode(next), ctx, depth+1, visiting)
+				if !ok || pm.skipped {
+					return pm, ok
+				}
+				applyPeeledModifiers(&pm, modExcl, modHasScope, modGroups, modCV)
+
+				return pm, true
+			}
+		}
+	}
+
+	return parsedModule{}, false
+}
+
+func applyPeeledModifiers(pm *parsedModule, modExcl []string, modHasScope bool, modGroups []string, modCV crossVersionKind) {
+	for _, excl := range modExcl {
+		if !slices.Contains(pm.exclusions, excl) {
+			pm.exclusions = append(pm.exclusions, excl)
+		}
+	}
+	if modHasScope {
+		pm.hasScope = true
+		pm.depGroups = modGroups
+	}
+	if modCV != crossVersionDefault {
+		pm.crossVersion = modCV
+	}
+}
+
+// peelSingleModifier peels one outer ModuleID modifier (.exclude, .excludeAll, .cross, % scope,
+// or harmless modifiers like .intransitive() / .withSources()) and returns the receiver node.
+func (d *depExtractor) peelSingleModifier(ref ExprRef, ctx targetEvalCtx) (recv *treesitter.Node, exclusions []string, hasScope bool, groups []string, cv crossVersionKind, ok bool) {
+	node := unwrapExpr(ref.Node)
+	if node == nil {
+		return nil, nil, false, nil, crossVersionDefault, false
+	}
+	src := ref.File.Source
+
+	switch node.Kind() {
+	case "call_expression":
+		fn := node.ChildByFieldName("function")
+		if fn == nil || fn.Kind() != "field_expression" {
+			return nil, nil, false, nil, crossVersionDefault, false
+		}
+		method := stripBackticks(fn.ChildByFieldName("field").Utf8Text(src))
+		args := collectCallArgs(node.ChildByFieldName("arguments"))
+		recv = fn.ChildByFieldName("value")
+		return d.parseModifierMethod(ref, ctx, recv, method, args)
+	case "field_expression":
+		field := node.ChildByFieldName("field")
+		if field != nil && harmlessModuleModifiers[stripBackticks(field.Utf8Text(src))] {
+			return node.ChildByFieldName("value"), nil, false, nil, crossVersionDefault, true
+		}
+	case "postfix_expression":
+		if op := node.ChildByFieldName("operator"); op != nil && harmlessModuleModifiers[stripBackticks(op.Utf8Text(src))] {
+			return node.ChildByFieldName("operand"), nil, false, nil, crossVersionDefault, true
+		}
+	case "infix_expression":
+		opNode := node.ChildByFieldName("operator")
+		if opNode == nil {
+			return nil, nil, false, nil, crossVersionDefault, false
+		}
+		method := stripBackticks(opNode.Utf8Text(src))
+		recv = node.ChildByFieldName("left")
+		right := node.ChildByFieldName("right")
+		if method == "%" {
+			g, okScope := d.resolveConfigScope(ref.withNode(right), ctx)
+			if !okScope {
+				return nil, nil, false, nil, crossVersionDefault, false
+			}
+
+			return recv, nil, true, g, crossVersionDefault, true
+		}
+		var args []*treesitter.Node
+		if r := unwrapParens(right); r != nil {
+			switch r.Kind() {
+			case "tuple_expression":
+				args = collectCallArgs(r)
+			case "unit":
+				args = nil
+			default:
+				args = []*treesitter.Node{r}
+			}
+		}
+		return d.parseModifierMethod(ref, ctx, recv, method, args)
+	}
+
+	return nil, nil, false, nil, crossVersionDefault, false
+}
+
+func (d *depExtractor) parseModifierMethod(ref ExprRef, ctx targetEvalCtx, recv *treesitter.Node, method string, args []*treesitter.Node) (*treesitter.Node, []string, bool, []string, crossVersionKind, bool) {
+	switch method {
+	case "exclude":
+		excl, ok := d.parseExcludeArgs(ref, ctx, args)
+		if !ok {
+			return nil, nil, false, nil, crossVersionDefault, false
+		}
+
+		return recv, []string{excl}, false, nil, crossVersionDefault, true
+	case "excludeAll":
+		excls, ok := d.parseExcludeAllArgs(ref, ctx, args)
+		if !ok {
+			return nil, nil, false, nil, crossVersionDefault, false
+		}
+
+		return recv, excls, false, nil, crossVersionDefault, true
+	case "cross":
+		if len(args) != 1 {
+			return nil, nil, false, nil, crossVersionDefault, false
+		}
+		cv, ok := d.parseCrossVersionExpr(ref.withNode(args[0]), ctx, 0, make(map[*Binding]bool))
+		if !ok {
+			return nil, nil, false, nil, crossVersionDefault, false
+		}
+
+		return recv, nil, false, nil, cv, true
+	default:
+		if harmlessModuleModifiers[method] {
+			return recv, nil, false, nil, crossVersionDefault, true
+		}
+	}
+
+	return nil, nil, false, nil, crossVersionDefault, false
+}
+
+func (d *depExtractor) parseExcludeArgs(ref ExprRef, ctx targetEvalCtx, args []*treesitter.Node) (string, bool) {
+	var org, name string
+	var pos []*treesitter.Node
+	for _, arg := range args {
+		if arg.Kind() == "assignment_expression" {
+			k, v := arg.ChildByFieldName("left"), arg.ChildByFieldName("right")
+			if isIdent(k, ref.File.Source, "org") || isIdent(k, ref.File.Source, "organization") {
+				s, ok := ctx.eval.EvalRefString(ref.withNode(v))
+				if !ok {
+					return "", false
+				}
+				org = s
+			} else if isIdent(k, ref.File.Source, "name") {
+				s, ok := ctx.eval.EvalRefString(ref.withNode(v))
+				if !ok {
+					return "", false
+				}
+				name = s
+			}
+		} else {
+			pos = append(pos, arg)
+		}
+	}
+	if org == "" && len(pos) >= 1 {
+		s, ok := ctx.eval.EvalRefString(ref.withNode(pos[0]))
+		if !ok {
+			return "", false
+		}
+		org = s
+	}
+	if name == "" && len(pos) >= 2 {
+		s, ok := ctx.eval.EvalRefString(ref.withNode(pos[1]))
+		if !ok {
+			return "", false
+		}
+		name = s
+	}
+	if org == "" || name == "" {
+		return "", false
+	}
+
+	return org + ":" + name, true
+}
+
+func (d *depExtractor) parseExcludeAllArgs(ref ExprRef, ctx targetEvalCtx, args []*treesitter.Node) ([]string, bool) {
+	if len(args) == 0 {
+		return nil, false
+	}
+	var out []string
+	for _, arg := range args {
+		if arg.Kind() == "vararg" {
+			children := collectCallArgs(arg)
+			if len(children) < 1 {
+				return nil, false
+			}
+			seqRefs, ok := ctx.eval.EvalRefExprSeq(ref.withNode(children[0]))
+			if !ok {
+				return nil, false
+			}
+			for _, item := range seqRefs {
+				excl, ok := d.parseExclusionRule(item, ctx, 0, make(map[*Binding]bool))
+				if !ok {
+					return nil, false
+				}
+				if excl != "" && !slices.Contains(out, excl) {
+					out = append(out, excl)
+				}
+			}
+
+			continue
+		}
+		excl, ok := d.parseExclusionRule(ref.withNode(arg), ctx, 0, make(map[*Binding]bool))
+		if !ok {
+			return nil, false
+		}
+		if excl != "" && !slices.Contains(out, excl) {
+			out = append(out, excl)
+		}
+	}
+
+	return out, true
+}
+
+func (d *depExtractor) parseExclusionRule(ref ExprRef, ctx targetEvalCtx, depth int, visiting map[*Binding]bool) (string, bool) {
+	if ref.File == nil || ref.Node == nil || depth >= maxEvalDepth {
+		return "", false
+	}
+	node := unwrapExpr(ref.Node)
+	if node == nil || node.HasError() {
+		return "", false
+	}
+	src := ref.File.Source
+
+	switch node.Kind() {
+	case "identifier", "field_expression":
+		if node.Kind() == "identifier" {
+			if bound, ok := ref.Env[stripBackticks(node.Utf8Text(src))]; ok {
+				return d.parseExclusionRule(bound, ctx, depth+1, visiting)
+			}
+		}
+		if b, ok := ctx.eval.resolveRef(ref.File, ref.Scope, node); ok && !visiting[b] {
+			visiting[b] = true
+			defer delete(visiting, b)
+
+			return d.parseExclusionRule(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
+		}
+	case "wildcard":
+		if bound, ok := ref.Env["_"]; ok {
+			return d.parseExclusionRule(bound, ctx, depth+1, visiting)
+		}
+	case "call_expression":
+		if b, ok := ctx.eval.resolveZeroArgCall(ref.File, ref.Scope, node); ok && !visiting[b] {
+			visiting[b] = true
+			defer delete(visiting, b)
+
+			return d.parseExclusionRule(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
+		}
+		fn := node.ChildByFieldName("function")
+		if !hasPathSuffix(fn, src, "ExclusionRule") &&
+			!hasPathSuffix(fn, src, "ExclusionRule", "apply") &&
+			!hasPathSuffix(fn, src, "InclExclRule") {
+			return "", false
+		}
+		args := collectCallArgs(node.ChildByFieldName("arguments"))
+		org, name := "*", "*"
+		hasOrgOrName := false
+		var pos []*treesitter.Node
+		for _, arg := range args {
+			if arg.Kind() == "assignment_expression" {
+				k, v := arg.ChildByFieldName("left"), arg.ChildByFieldName("right")
+				if isIdent(k, src, "organization") || isIdent(k, src, "org") {
+					s, ok := ctx.eval.EvalRefString(ref.withNode(v))
+					if !ok || s == "" {
+						return "", false
+					}
+					org = s
+					hasOrgOrName = true
+				} else if isIdent(k, src, "name") {
+					s, ok := ctx.eval.EvalRefString(ref.withNode(v))
+					if !ok || s == "" {
+						return "", false
+					}
+					name = s
+					hasOrgOrName = true
+				}
+			} else {
+				pos = append(pos, arg)
+			}
+		}
+		if len(pos) >= 1 {
+			s, ok := ctx.eval.EvalRefString(ref.withNode(pos[0]))
+			if !ok || s == "" {
+				return "", false
+			}
+			org = s
+			hasOrgOrName = true
+		}
+		if len(pos) >= 2 {
+			s, ok := ctx.eval.EvalRefString(ref.withNode(pos[1]))
+			if !ok || s == "" {
+				return "", false
+			}
+			name = s
+			hasOrgOrName = true
+		}
+		if !hasOrgOrName {
+			return "", true
+		}
+
+		return org + ":" + name, true
+	}
+
+	return "", false
+}
+
+func (d *depExtractor) parseCrossVersionExpr(ref ExprRef, ctx targetEvalCtx, depth int, visiting map[*Binding]bool) (crossVersionKind, bool) {
+	if ref.File == nil || ref.Node == nil || depth >= maxEvalDepth {
+		return crossVersionDefault, false
+	}
+	node := unwrapExpr(ref.Node)
+	if node == nil || node.HasError() {
+		return crossVersionDefault, false
+	}
+	src := ref.File.Source
+
+	if node.Kind() == "call_expression" {
+		fn := node.ChildByFieldName("function")
+		if hasPathSuffix(fn, src, "CrossVersion", "for3Use2_13With") {
+			return crossVersionFor3Use2_13, true
+		}
+		if hasPathSuffix(fn, src, "CrossVersion", "for2_13Use3With") {
+			return crossVersionFor2_13Use3, true
+		}
+		if hasPathSuffix(fn, src, "CrossVersion", "full") || hasPathSuffix(fn, src, "CrossVersion", "Full") {
+			return crossVersionFull, true
+		}
+		if hasPathSuffix(fn, src, "CrossVersion", "binary") || hasPathSuffix(fn, src, "CrossVersion", "Binary") {
+			return crossVersionBinary, true
+		}
+		if b, ok := ctx.eval.resolveZeroArgCall(ref.File, ref.Scope, node); ok && !visiting[b] {
+			visiting[b] = true
+			defer delete(visiting, b)
+
+			return d.parseCrossVersionExpr(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
+		}
+	}
+
+	if parts, ok := extractFieldPath(node, src); ok && len(parts) > 0 {
+		if len(parts) >= 2 && parts[len(parts)-2] == "CrossVersion" {
+			switch parts[len(parts)-1] {
+			case "full", "Full":
+				return crossVersionFull, true
+			case "binary", "Binary":
+				return crossVersionBinary, true
+			case "disabled", "Disabled":
+				return crossVersionDisabled, true
+			case "patch", "Patch":
+				return crossVersionPatch, true
+			case "for3Use2_13":
+				return crossVersionFor3Use2_13, true
+			case "for2_13Use3":
+				return crossVersionFor2_13Use3, true
+			}
+		}
+		if b, ok := ctx.eval.resolveRef(ref.File, ref.Scope, node); ok && !visiting[b] {
+			visiting[b] = true
+			defer delete(visiting, b)
+
+			return d.parseCrossVersionExpr(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
+		}
+	}
+
+	return crossVersionDefault, false
+}
+
+func (d *depExtractor) resolveConfigScope(ref ExprRef, ctx targetEvalCtx) ([]string, bool) {
+	return d.resolveConfigScopeRec(ref, ctx, 0, make(map[*Binding]bool))
+}
+
+func (d *depExtractor) resolveConfigScopeRec(ref ExprRef, ctx targetEvalCtx, depth int, visiting map[*Binding]bool) ([]string, bool) {
+	if ref.File == nil || ref.Node == nil || depth >= maxEvalDepth {
+		return nil, false
+	}
+	node := unwrapExpr(ref.Node)
+	if node == nil || node.HasError() {
+		return nil, false
+	}
+	src := ref.File.Source
+
+	if s, ok := ctx.eval.EvalRefString(ref.withNode(node)); ok {
+		return mapScopeToDepGroups(s), true
+	}
+
+	if parts, ok := extractFieldPath(node, src); ok && len(parts) > 0 {
+		last := parts[len(parts)-1]
+		switch last {
+		case "Compile", "Test", "Runtime", "Provided", "Optional", "IntegrationTest":
+			return mapScopeToDepGroups(last), true
+		}
+		if b, ok := ctx.eval.resolveRef(ref.File, ref.Scope, node); ok && !visiting[b] {
+			visiting[b] = true
+			defer delete(visiting, b)
+
+			return d.resolveConfigScopeRec(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
+		}
+		// Uppercase Scala configuration identifiers from external plugins (e.g. Benchmark, Jmh).
+		if len(last) > 0 && unicode.IsUpper(rune(last[0])) {
+			return mapScopeToDepGroups(last), true
+		}
+	}
+
+	// Custom sbt config: `config("fun") extend Test` or `config("it").extend(Test)`.
+	switch node.Kind() {
+	case "infix_expression":
+		if isIdent(node.ChildByFieldName("operator"), src, "extend") {
+			right := unwrapExpr(node.ChildByFieldName("right"))
+			var parentNodes []*treesitter.Node
+			if right != nil && right.Kind() == "tuple_expression" {
+				parentNodes = collectCallArgs(right)
+			} else if right != nil {
+				parentNodes = []*treesitter.Node{right}
+			}
+			for _, p := range parentNodes {
+				if groups, ok := d.resolveConfigScopeRec(ref.withNode(p), ctx, depth+1, visiting); ok {
+					return groups, true
+				}
+			}
+
+			return d.resolveConfigScopeRec(ref.withNode(node.ChildByFieldName("left")), ctx, depth+1, visiting)
+		}
+	case "call_expression":
+		fn := node.ChildByFieldName("function")
+		args := collectCallArgs(node.ChildByFieldName("arguments"))
+		if fn != nil && fn.Kind() == "field_expression" && isIdent(fn.ChildByFieldName("field"), src, "extend") {
+			for _, arg := range args {
+				if groups, ok := d.resolveConfigScopeRec(ref.withNode(arg), ctx, depth+1, visiting); ok {
+					return groups, true
+				}
+			}
+
+			return d.resolveConfigScopeRec(ref.withNode(fn.ChildByFieldName("value")), ctx, depth+1, visiting)
+		}
+		if (hasPathSuffix(fn, src, "config") || hasPathSuffix(fn, src, "Configuration", "of")) && len(args) >= 1 {
+			if s, ok := ctx.eval.EvalRefString(ref.withNode(args[0])); ok {
+				return mapScopeToDepGroups(s), true
+			}
+		}
+	}
+
+	return nil, false
+}
+
+func nodeFilePosition(pf *ParsedFile, node *treesitter.Node) models.FilePosition {
+	if pf == nil || node == nil || pf.Path == "" {
+		return models.FilePosition{}
+	}
+	start := node.StartPosition()
+	end := node.EndPosition()
+	startLine, err1 := converter.SafeUIntToInt(start.Row + 1)
+	endLine, err2 := converter.SafeUIntToInt(end.Row + 1)
+	startCol, err3 := converter.SafeUIntToInt(start.Column + 1)
+	endCol, err4 := converter.SafeUIntToInt(end.Column + 1)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		return models.FilePosition{}
+	}
+
+	return models.FilePosition{
+		Line:     models.Position{Start: startLine, End: endLine},
+		Column:   models.Position{Start: startCol, End: endCol},
+		Filename: pf.Path,
+	}
+}
+
+func nodeFilePositionPtr(pf *ParsedFile, node *treesitter.Node) *models.FilePosition {
+	pos := nodeFilePosition(pf, node)
+	if !pos.IsStartSet() {
+		return nil
+	}
+
+	return &pos
+}
+
+type depDedupKey struct {
+	name         string
+	version      string
+	versionRange string
+	isConstraint bool
+}
+
+func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails {
+	if len(deps) == 0 {
+		return nil
+	}
+	byKey := make(map[depDedupKey]int, len(deps))
+	out := make([]extractor.PackageDetails, 0, len(deps))
+
+	for _, dep := range deps {
+		key := depDedupKey{
+			name:         dep.name,
+			version:      dep.version,
+			versionRange: dep.versionRange,
+			isConstraint: dep.isConstraint,
+		}
+		if idx, exists := byKey[key]; exists {
+			if !dep.isConstraint {
+				out[idx].DepGroups = mergeDepGroups(out[idx].DepGroups, dep.depGroups)
+			}
+			for _, excl := range dep.exclusions {
+				if !slices.Contains(out[idx].Exclusions, excl) {
+					out[idx].Exclusions = append(out[idx].Exclusions, excl)
+				}
+			}
+
+			continue
+		}
+
+		pkg := extractor.PackageDetails{
+			Name:                         dep.name,
+			Version:                      dep.version,
+			VersionRange:                 dep.versionRange,
+			Ecosystem:                    models.EcosystemMaven,
+			PackageManager:               models.Sbt,
+			BlockLocation:                dep.blockLoc,
+			LocationRole:                 models.LocationRoleManifest,
+			NamespaceLocation:            dep.namespaceLoc,
+			NameLocation:                 dep.nameLoc,
+			VersionLocation:              dep.versionLoc,
+			IsDirect:                     !dep.isConstraint,
+			IsVersionConstraint:          dep.isConstraint,
+			RequiresTransitiveEnrichment: !dep.isConstraint,
+			DepGroups:                    append([]string(nil), dep.depGroups...),
+			Exclusions:                   append([]string(nil), dep.exclusions...),
+		}
+		byKey[key] = len(out)
+		out = append(out, pkg)
+	}
+
+	slices.SortFunc(out, func(a, b extractor.PackageDetails) int {
+		if a.IsVersionConstraint != b.IsVersionConstraint {
+			if !a.IsVersionConstraint {
+				return -1
+			}
+
+			return 1
+		}
+		if c := cmp.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Version, b.Version); c != 0 {
+			return c
+		}
+
+		return cmp.Compare(a.VersionRange, b.VersionRange)
+	})
+
+	return out
+}

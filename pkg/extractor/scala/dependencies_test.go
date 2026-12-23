@@ -1,0 +1,649 @@
+package scala_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/DataDog/datadog-sbom-generator/pkg/extractor"
+	"github.com/DataDog/datadog-sbom-generator/pkg/extractor/scala"
+	"github.com/DataDog/datadog-sbom-generator/pkg/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v2"
+)
+
+type recordingReporter struct {
+	warnings []string
+}
+
+func (r *recordingReporter) Errorf(string, ...any)                                      {}
+func (r *recordingReporter) HasErrored() bool                                           { return false }
+func (r *recordingReporter) Infof(string, ...any)                                       {}
+func (r *recordingReporter) Verbosef(string, ...any)                                    {}
+func (r *recordingReporter) PrintResult(*cli.Context, *models.VulnerabilityResults) error { return nil }
+func (r *recordingReporter) Warnf(format string, a ...any) {
+	r.warnings = append(r.warnings, fmt.Sprintf(format, a...))
+}
+
+func parseTestBuildWithProps(t *testing.T, sbtVersion string, projectFiles, sbtFiles map[string]string) *scala.ParsedBuild {
+	t.Helper()
+	dir := t.TempDir()
+	if sbtVersion != "" {
+		propsPath := filepath.Join(dir, "project", "build.properties")
+		require.NoError(t, os.MkdirAll(filepath.Dir(propsPath), 0o755))
+		require.NoError(t, os.WriteFile(propsPath, []byte("sbt.version="+sbtVersion+"\n"), 0o600))
+	}
+	for rel, content := range projectFiles {
+		p := filepath.Join(dir, "project", rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+	}
+	for rel, content := range sbtFiles {
+		p := filepath.Join(dir, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+	}
+	roots, err := scala.DiscoverBuildRoots(dir)
+	require.NoError(t, err)
+	require.Len(t, roots, 1)
+	build, err := scala.ParseBuildRoot(roots[0])
+	require.NoError(t, err)
+	t.Cleanup(build.Close)
+
+	return build
+}
+
+func findPkg(pkgs []extractor.PackageDetails, name string, isConstraint bool) (extractor.PackageDetails, bool) {
+	for _, p := range pkgs {
+		if p.Name == name && p.IsVersionConstraint == isConstraint {
+			return p, true
+		}
+	}
+
+	return extractor.PackageDetails{}, false
+}
+
+func TestExtractDependencies_SinksOperatorsAndIgnored(t *testing.T) {
+	t.Parallel()
+
+	t.Run("libraryDependencies +=, ++=, :=, ~= and dependencyOverrides", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+libraryDependencies += "com.old" % "replaced" % "0.1.0"
+libraryDependencies := Seq(
+  "org.typelevel" %% "cats-core" % "2.12.0"
+)
+libraryDependencies += "com.google.guava" % "guava" % "33.0.0-jre"
+libraryDependencies ++= Seq(
+  "io.circe" %% "circe-core" % "0.14.9",
+  "io.circe" %% "circe-parser" % "0.14.9"
+)
+libraryDependencies ~= (_ :+ ("org.slf4j" % "slf4j-api" % "2.0.16"))
+libraryDependencies ~= (deps => ("ch.qos.logback" % "logback-classic" % "1.5.6") :: deps)
+libraryDependencies ~= (_ ++ Seq("org.scalatest" %% "scalatest" % "3.2.19" % Test))
+libraryDependencies ~= (_.map(_.exclude("commons-logging", "commons-logging")))
+dependencyOverrides += "com.fasterxml.jackson.core" % "jackson-databind" % "2.17.2"
+dependencyOverrides ++= Seq(
+  "org.typelevel" %% "cats-kernel" % "2.12.0"
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		_, replacedFound := findPkg(pkgs, "com.old:replaced", false)
+		assert.False(t, replacedFound, ":= should replace earlier libraryDependencies")
+
+		wantDirect := map[string]string{
+			"org.typelevel:cats-core_2.13":  "2.12.0",
+			"com.google.guava:guava":        "33.0.0-jre",
+			"io.circe:circe-core_2.13":      "0.14.9",
+			"io.circe:circe-parser_2.13":    "0.14.9",
+			"org.slf4j:slf4j-api":           "2.0.16",
+			"ch.qos.logback:logback-classic": "1.5.6",
+			"org.scalatest:scalatest_2.13":  "3.2.19",
+			"org.scala-lang:scala-library":  "2.13.14",
+		}
+		for name, ver := range wantDirect {
+			p, ok := findPkg(pkgs, name, false)
+			require.True(t, ok, "missing direct dep %s", name)
+			assert.Equal(t, ver, p.Version)
+			assert.Equal(t, models.EcosystemMaven, p.Ecosystem)
+			assert.Equal(t, models.Sbt, p.PackageManager)
+			assert.Equal(t, models.LocationRoleManifest, p.LocationRole)
+			assert.True(t, p.IsDirect)
+			assert.True(t, p.RequiresTransitiveEnrichment)
+			assert.False(t, p.IsVersionConstraint)
+			if name != "org.scala-lang:scala-library" {
+				assert.Contains(t, p.Exclusions, "commons-logging:commons-logging", "expected ~= map exclusion on %s", name)
+			}
+		}
+
+		// Check dependencyOverrides.
+		for name, ver := range map[string]string{
+			"com.fasterxml.jackson.core:jackson-databind": "2.17.2",
+			"org.typelevel:cats-kernel_2.13":              "2.12.0",
+		} {
+			p, ok := findPkg(pkgs, name, true)
+			require.True(t, ok, "missing override %s", name)
+			assert.Equal(t, ver, p.Version)
+			assert.True(t, p.IsVersionConstraint)
+			assert.False(t, p.IsDirect)
+			assert.False(t, p.RequiresTransitiveEnrichment)
+			assert.Equal(t, models.LocationRoleManifest, p.LocationRole)
+		}
+	})
+
+	t.Run("implicit scala-library, scala3-library_3, autoScalaLibrary false, and explicit declaration", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+lazy val s2 = (project in file("s2")).settings(
+  scalaVersion := "2.13.14"
+)
+lazy val s3 = (project in file("s3")).settings(
+  scalaVersion := "3.3.3"
+)
+lazy val javaMod = (project in file("java-mod")).settings(
+  scalaVersion := "2.12.20",
+  autoScalaLibrary := false,
+  libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+)
+lazy val explicitScala = (project in file("explicit")).settings(
+  scalaVersion := "2.13.14",
+  libraryDependencies += "org.scala-lang" % "scala-library" % "2.13.12"
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		// s2 emits 2.13.14 implicit; explicitScala emits 2.13.12 explicit (and NOT another 2.13.14).
+		var scalaLibVersions []string
+		for _, p := range pkgs {
+			if p.Name == "org.scala-lang:scala-library" {
+				scalaLibVersions = append(scalaLibVersions, p.Version)
+			}
+		}
+		assert.Equal(t, []string{"2.13.12", "2.13.14"}, scalaLibVersions)
+
+		// javaMod suppressed 2.12.20.
+		assert.NotContains(t, scalaLibVersions, "2.12.20")
+
+		// s3 emits scala3-library_3.
+		s3Pkg, ok := findPkg(pkgs, "org.scala-lang:scala3-library_3", false)
+		require.True(t, ok)
+		assert.Equal(t, "3.3.3", s3Pkg.Version)
+		assert.True(t, s3Pkg.IsDirect)
+		assert.True(t, s3Pkg.RequiresTransitiveEnrichment)
+	})
+
+	t.Run("ignores mimaPreviousArtifacts, addSbtPlugin, compilerPlugin, and comments silently", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+mimaPreviousArtifacts := Set("com.example" %% "my-lib" % "1.0.0")
+mimaPreviousArtifacts += "com.example" %% "my-lib" % "1.1.0"
+addSbtPlugin("com.github.sbt" % "sbt-ci-release" % "1.5.12")
+addCompilerPlugin("org.typelevel" %% "kind-projector" % "0.13.3" cross CrossVersion.full)
+libraryDependencies += compilerPlugin("com.olegpy" %% "better-monadic-for" % "0.3.1")
+libraryDependencies ++= Seq(
+  compilerPlugin("org.typelevel" %% "kind-projector" % "0.13.3" cross CrossVersion.full),
+  "org.typelevel" %% "cats-core" % "2.12.0"
+)
+// libraryDependencies += "com.commented" % "line-comment" % "1.0.0"
+/* libraryDependencies += "com.commented" % "block-comment" % "1.0.0" */
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+		require.Len(t, pkgs, 1)
+		assert.Equal(t, "org.typelevel:cats-core_2.13", pkgs[0].Name)
+		assert.Equal(t, "2.12.0", pkgs[0].Version)
+	})
+}
+
+func TestExtractDependencies_ExpressionIdioms(t *testing.T) {
+	t.Parallel()
+
+	build := parseTestBuild(t, map[string]string{
+		"Dependencies.scala": `
+object Dependencies {
+  def catsVersion = "2.12.0"
+  val circeVersion = Def.setting("0.14.9")
+  val catsCore = "org.typelevel" %% "cats-core" % catsVersion
+  val catsKernel = "org.typelevel" %% "cats-kernel" % catsVersion
+  def commonDeps() = catsCore :: catsKernel :: Nil
+  val libDepsAlias = libraryDependencies
+  val testDepsAlias = Test / libraryDependencies
+}
+`,
+	}, map[string]string{
+		"build.sbt": `
+import Dependencies._
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+
+val l = libraryDependencies
+l ++= commonDeps()
+libDepsAlias += Def.setting("org.scala-lang" % "scala-reflect" % scalaVersion.value)
+libDepsAlias ++= Seq("circe-core", "circe-generic").map("io.circe" %% _ % circeVersion)
+libraryDependencies ++= Seq("http4s-dsl", "http4s-ember-server").map(m => "org.http4s" %% m % "0.23.27")
+testDepsAlias += "org.scalameta" %% "munit" % "1.0.0"
+libraryDependencies ++= Seq(catsCore).map(_ % Test)
+`,
+	})
+
+	rep := &recordingReporter{}
+	pkgs := scala.ExtractDependencies(build, rep)
+	assert.Empty(t, rep.warnings)
+
+	cases := []struct {
+		name   string
+		ver    string
+		groups []string
+	}{
+		{"org.typelevel:cats-core_2.13", "2.12.0", nil}, // compile wins over test after dedup
+		{"org.typelevel:cats-kernel_2.13", "2.12.0", nil},
+		{"org.scala-lang:scala-reflect", "2.13.14", nil},
+		{"io.circe:circe-core_2.13", "0.14.9", nil},
+		{"io.circe:circe-generic_2.13", "0.14.9", nil},
+		{"org.http4s:http4s-dsl_2.13", "0.23.27", nil},
+		{"org.http4s:http4s-ember-server_2.13", "0.23.27", nil},
+		{"org.scalameta:munit_2.13", "1.0.0", []string{"test"}},
+	}
+	require.Len(t, pkgs, len(cases))
+	for _, tc := range cases {
+		p, ok := findPkg(pkgs, tc.name, false)
+		require.True(t, ok, "missing %s", tc.name)
+		assert.Equal(t, tc.ver, p.Version)
+		assert.Equal(t, tc.groups, p.DepGroups)
+	}
+}
+
+func TestExtractDependencies_CrossVersioningAndPlatforms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("%, %%, %%%, CrossVersion.*, and crossProject across platforms", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+ThisBuild / scalaVersion := "3.3.3"
+
+lazy val jvmMod = (project in file("jvm-mod")).settings(
+  libraryDependencies ++= Seq(
+    "org.slf4j" % "slf4j-api" % "2.0.16",
+    "org.typelevel" %% "cats-core" % "2.12.0",
+    ("org.scala-lang" % "scala-compiler" % "3.3.3").cross(CrossVersion.full),
+    ("com.example" %% "legacy-lib" % "1.2.0").cross(CrossVersion.for3Use2_13),
+    "com.example" %% "plain-java" % "1.0.0" cross CrossVersion.disabled
+  )
+)
+
+lazy val s213Mod = (project in file("s213-mod")).settings(
+  scalaVersion := "2.13.14",
+  libraryDependencies += ("com.example" %% "scala3-only" % "2.0.0").cross(CrossVersion.for2_13Use3)
+)
+
+lazy val shared = crossProject(JSPlatform, JVMPlatform, NativePlatform)
+  .in(file("shared"))
+  .settings(libraryDependencies += "org.typelevel" %%% "kittens" % "3.3.0")
+  .jsSettings(libraryDependencies += "org.scala-js" %%% "scalajs-dom" % "2.8.0")
+  .nativeSettings(libraryDependencies += "com.armanbilge" %%% "epollcat" % "0.1.6")
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		want := map[string]string{
+			"org.slf4j:slf4j-api":                    "2.0.16",
+			"org.typelevel:cats-core_3":              "2.12.0",
+			"org.scala-lang:scala-compiler_3.3.3":    "3.3.3",
+			"com.example:legacy-lib_2.13":            "1.2.0",
+			"com.example:plain-java":                 "1.0.0",
+			"com.example:scala3-only_3":              "2.0.0",
+			"org.typelevel:kittens_3":                "3.3.0",
+			"org.typelevel:kittens_sjs1_3":           "3.3.0",
+			"org.typelevel:kittens_native0.5_3":      "3.3.0",
+			"org.scala-js:scalajs-dom_sjs1_3":        "2.8.0",
+			"com.armanbilge:epollcat_native0.5_3":    "0.1.6",
+		}
+		require.Len(t, pkgs, len(want))
+		for name, ver := range want {
+			p, ok := findPkg(pkgs, name, false)
+			require.True(t, ok, "missing %s", name)
+			assert.Equal(t, ver, p.Version)
+		}
+	})
+
+	t.Run("sbt 2 cross-platform %% uses platform suffix", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "2.0.0-M3", nil, map[string]string{
+			"build.sbt": `
+ThisBuild / scalaVersion := "3.5.0"
+ThisBuild / autoScalaLibrary := false
+
+lazy val web = (project in file("web")).settings(
+  platform := Platform.js,
+  libraryDependencies += "org.typelevel" %% "cats-core" % "2.12.0"
+)
+lazy val nat = (project in file("nat")).settings(
+  platform := Platform.native,
+  libraryDependencies += "org.typelevel" %% "cats-core" % "2.12.0"
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		_, okJS := findPkg(pkgs, "org.typelevel:cats-core_sjs1_3", false)
+		_, okNative := findPkg(pkgs, "org.typelevel:cats-core_native0.5_3", false)
+		assert.True(t, okJS)
+		assert.True(t, okNative)
+	})
+}
+
+func TestExtractDependencies_ScopesExclusionsAndIvyRanges(t *testing.T) {
+	t.Parallel()
+
+	t.Run("scopes and custom config extend Test", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+val FunTest = config("fun") extend Test
+
+libraryDependencies ++= Seq(
+  "com.a" % "compile-default" % "1.0.0",
+  "com.a" % "compile-explicit" % "1.0.0" % Compile,
+  "com.a" % "test-ident" % "1.0.0" % Test,
+  "com.a" % "test-str" % "1.0.0" % "test",
+  "com.a" % "it-ident" % "1.0.0" % IntegrationTest,
+  "com.a" % "it-str" % "1.0.0" % "it",
+  "com.a" % "provided-ident" % "1.0.0" % Provided,
+  "com.a" % "provided-str" % "1.0.0" % "provided",
+  "com.a" % "optional-ident" % "1.0.0" % Optional,
+  "com.a" % "optional-str" % "1.0.0" % "optional",
+  "com.a" % "runtime-ident" % "1.0.0" % Runtime,
+  "com.a" % "compound-compile" % "1.0.0" % "compile;test->test",
+  "com.a" % "compound-it-test" % "1.0.0" % "it,test",
+  "com.a" % "custom-fun" % "1.0.0" % FunTest
+)
+Test / libraryDependencies += "com.a" % "lhs-test" % "1.0.0"
+libraryDependencies in Provided += "com.a" % "lhs-provided" % "1.0.0"
+FunTest / libraryDependencies += "com.a" % "lhs-fun" % "1.0.0"
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		want := map[string][]string{
+			"com.a:compile-default":  nil,
+			"com.a:compile-explicit": nil,
+			"com.a:test-ident":       {"test"},
+			"com.a:test-str":         {"test"},
+			"com.a:it-ident":         {"test"},
+			"com.a:it-str":           {"test"},
+			"com.a:provided-ident":   {"provided"},
+			"com.a:provided-str":     {"provided"},
+			"com.a:optional-ident":   {"optional"},
+			"com.a:optional-str":     {"optional"},
+			"com.a:runtime-ident":    {"runtime"},
+			"com.a:compound-compile": nil,
+			"com.a:compound-it-test": {"test"},
+			"com.a:custom-fun":       {"test"},
+			"com.a:lhs-test":         {"test"},
+			"com.a:lhs-provided":     {"provided"},
+			"com.a:lhs-fun":          {"test"},
+		}
+		require.Len(t, pkgs, len(want))
+		for name, groups := range want {
+			p, ok := findPkg(pkgs, name, false)
+			require.True(t, ok, "missing %s", name)
+			assert.Equal(t, groups, p.DepGroups, "DepGroups mismatch for %s", name)
+		}
+	})
+
+	t.Run("exclusions via dotted/infix .exclude and .excludeAll(ExclusionRule(...))", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+val log4jRule = ExclusionRule(organization = "log4j")
+val extraRules = Seq(ExclusionRule("org.a", "b"), ExclusionRule(name = "legacy-xml"))
+
+libraryDependencies ++= Seq(
+  ("org.apache.spark" %% "spark-core" % "3.5.1")
+    .exclude("org.slf4j", "slf4j-log4j12")
+    .exclude(org = "commons-logging", name = "commons-logging")
+    .intransitive()
+    .withSources(),
+  "org.apache.kafka" %% "kafka" % "3.7.0" exclude("org.slf4j", "slf4j-reload4j") classifier "jdk15",
+  ("com.example" % "all-excls" % "1.0.0").excludeAll(
+    log4jRule,
+    ExclusionRule("javax.jms", "jms"),
+    ExclusionRule(name = "jmxri")
+  ),
+  "com.example" % "infix-excl-all" % "1.0.0" excludeAll ExclusionRule(organization = "com.sun.jdmk"),
+  ("com.example" % "vararg-excls" % "1.0.0").excludeAll(extraRules: _*)
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		spark, ok := findPkg(pkgs, "org.apache.spark:spark-core_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"org.slf4j:slf4j-log4j12", "commons-logging:commons-logging"}, spark.Exclusions)
+
+		kafka, ok := findPkg(pkgs, "org.apache.kafka:kafka_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"org.slf4j:slf4j-reload4j"}, kafka.Exclusions)
+
+		allExcls, ok := findPkg(pkgs, "com.example:all-excls", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"log4j:*", "javax.jms:jms", "*:jmxri"}, allExcls.Exclusions)
+
+		infixExcl, ok := findPkg(pkgs, "com.example:infix-excl-all", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"com.sun.jdmk:*"}, infixExcl.Exclusions)
+
+		varargExcl, ok := findPkg(pkgs, "com.example:vararg-excls", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"org.a:b", "*:legacy-xml"}, varargExcl.Exclusions)
+	})
+
+	t.Run("Ivy dynamic ranges route to VersionRange with empty Version", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+autoScalaLibrary := false
+libraryDependencies ++= Seq(
+  "com.ex" % "plus-range" % "1.0.+",
+  "com.ex" % "bracket-range" % "[1.0,2.0)",
+  "com.ex" % "ivy-open" % "]1.0,2.0[",
+  "com.ex" % "latest-rel" % "latest.release",
+  "com.ex" % "semver-meta" % "1.0.0+build.1"
+)
+dependencyOverrides += "com.ex" % "override-range" % "[2.0,3.0)"
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		for name, wantRange := range map[string]string{
+			"com.ex:plus-range":    "1.0.+",
+			"com.ex:bracket-range": "[1.0,2.0)",
+			"com.ex:ivy-open":      "]1.0,2.0[",
+			"com.ex:latest-rel":    "latest.release",
+		} {
+			p, ok := findPkg(pkgs, name, false)
+			require.True(t, ok, "missing %s", name)
+			assert.Empty(t, p.Version)
+			assert.Equal(t, wantRange, p.VersionRange)
+		}
+
+		semver, ok := findPkg(pkgs, "com.ex:semver-meta", false)
+		require.True(t, ok)
+		assert.Equal(t, "1.0.0+build.1", semver.Version)
+		assert.Empty(t, semver.VersionRange)
+
+		ov, ok := findPkg(pkgs, "com.ex:override-range", true)
+		require.True(t, ok)
+		assert.Empty(t, ov.Version)
+		assert.Equal(t, "[2.0,3.0)", ov.VersionRange)
+	})
+}
+
+func TestExtractDependencies_PositionsAndGracefulDegradation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("exact 1-indexed file positions across build.sbt and project/*.scala", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, map[string]string{
+			"Versions.scala": "object Versions {\n  val cats = \"2.12.0\"\n}\n",
+		}, map[string]string{
+			"build.sbt": "scalaVersion := \"2.13.14\"\nlibraryDependencies += \"org.typelevel\" %% \"cats-core\" % Versions.cats\n",
+		})
+
+		pkgs := scala.ExtractDependencies(build, nil)
+		require.Len(t, pkgs, 2)
+
+		scalaLib, ok := findPkg(pkgs, "org.scala-lang:scala-library", false)
+		require.True(t, ok)
+		assert.Equal(t, models.Position{Start: 1, End: 1}, scalaLib.BlockLocation.Line)
+		assert.Equal(t, models.Position{Start: 17, End: 26}, scalaLib.BlockLocation.Column)
+		require.NotNil(t, scalaLib.VersionLocation)
+		assert.Equal(t, scalaLib.BlockLocation, *scalaLib.VersionLocation)
+
+		cats, ok := findPkg(pkgs, "org.typelevel:cats-core_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, models.Position{Start: 2, End: 2}, cats.BlockLocation.Line)
+		assert.Equal(t, models.Position{Start: 24, End: 70}, cats.BlockLocation.Column)
+		assert.True(t, filepath.Base(cats.BlockLocation.Filename) == "build.sbt")
+
+		require.NotNil(t, cats.NamespaceLocation)
+		assert.Equal(t, models.Position{Start: 2, End: 2}, cats.NamespaceLocation.Line)
+		assert.Equal(t, models.Position{Start: 24, End: 39}, cats.NamespaceLocation.Column)
+
+		require.NotNil(t, cats.NameLocation)
+		assert.Equal(t, models.Position{Start: 2, End: 2}, cats.NameLocation.Line)
+		assert.Equal(t, models.Position{Start: 43, End: 54}, cats.NameLocation.Column)
+
+		require.NotNil(t, cats.VersionLocation)
+		assert.Equal(t, models.Position{Start: 2, End: 2}, cats.VersionLocation.Line)
+		assert.Equal(t, models.Position{Start: 14, End: 22}, cats.VersionLocation.Column)
+		assert.Equal(t, "Versions.scala", filepath.Base(cats.VersionLocation.Filename))
+	})
+
+	t.Run("skips dynamic expressions and missing scalaVersion with warnings without crashing", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+libraryDependencies ++= Seq(
+  guice,
+  "com.ex" % "from-env-no-default" % sys.env("LIB_VERSION"),
+  "com.ex" % "from-env-default" % sys.env.getOrElse("LIB_VERSION", "1.2.3"),
+  "com.ex" % "os-interp" % s"1.0-${sys.props("os.name")}",
+  "org.typelevel" %% "needs-scala-version" % "2.12.0",
+  "org.slf4j" % "slf4j-api" % "2.0.16"
+)
+libraryDependencies ~= (_.filterNot(_.name == "foo"))
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+
+		require.Len(t, pkgs, 2)
+		_, okEnvDefault := findPkg(pkgs, "com.ex:from-env-default", false)
+		_, okSlf4j := findPkg(pkgs, "org.slf4j:slf4j-api", false)
+		assert.True(t, okEnvDefault)
+		assert.True(t, okSlf4j)
+
+		// Warnings for guice, sys.env without default, os-interp, missing scalaVersion, and unrecognized ~=.
+		assert.Len(t, rep.warnings, 5)
+	})
+
+	t.Run("multi-module with ThisBuild, shared commonSettings, and Scala 3 indentation syntax", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, map[string]string{
+			"Shared.scala": `
+object Shared:
+  def commonSettings =
+    Seq(
+      libraryDependencies += "org.typelevel" %% "cats-core" % "2.12.0"
+    )
+`,
+		}, map[string]string{
+			"build.sbt": `
+inThisBuild(Seq(
+  autoScalaLibrary := false,
+  libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+))
+
+lazy val mod213 = (project in file("m213")).settings(
+  scalaVersion := "2.13.14",
+  Shared.commonSettings
+)
+lazy val mod3 = (project in file("m3")).settings(
+  scalaVersion := "3.3.3",
+  Shared.commonSettings
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		require.Len(t, pkgs, 3)
+		_, okSlf4j := findPkg(pkgs, "org.slf4j:slf4j-api", false)
+		_, okCats213 := findPkg(pkgs, "org.typelevel:cats-core_2.13", false)
+		_, okCats3 := findPkg(pkgs, "org.typelevel:cats-core_3", false)
+		assert.True(t, okSlf4j)
+		assert.True(t, okCats213)
+		assert.True(t, okCats3)
+	})
+
+	t.Run("nil build returns nil safely", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, scala.ExtractDependencies(nil, nil))
+	})
+}
