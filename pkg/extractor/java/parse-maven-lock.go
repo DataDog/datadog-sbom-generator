@@ -859,6 +859,23 @@ type mergedBuildPlugin struct {
 type mergedPluginDependency struct {
 	declaration MavenLockDependency
 	coordinates mavenCoordinates
+	// key identifies the library as Maven does, by groupId:artifactId:type:classifier, with properties resolved.
+	key string
+}
+
+func newMergedPluginDependency(dependency MavenLockDependency, lockfile MavenLockFile, context extractor.ScanContext) mergedPluginDependency {
+	coordinates := dependency.resolveCoordinates(lockfile, context)
+	dependencyType, _ := dependency.resolvePropertiesValue(lockfile, strings.TrimSpace(dependency.Type), context)
+	if dependencyType == "" {
+		dependencyType = "jar"
+	}
+	classifier, _ := dependency.resolvePropertiesValue(lockfile, strings.TrimSpace(dependency.Classifier), context)
+
+	return mergedPluginDependency{
+		declaration: dependency,
+		coordinates: coordinates,
+		key:         coordinates.name() + ":" + dependencyType + ":" + classifier,
+	}
 }
 
 // mergedPluginDependencies holds the dependencies of a plugin by key, the last declaration winning, with the keys in
@@ -870,11 +887,7 @@ type mergedPluginDependencies struct {
 }
 
 func (d *mergedPluginDependencies) set(dependency mergedPluginDependency) {
-	dependencyType := strings.TrimSpace(dependency.declaration.Type)
-	if dependencyType == "" {
-		dependencyType = "jar"
-	}
-	name := dependency.coordinates.name() + ":" + dependencyType + ":" + strings.TrimSpace(dependency.declaration.Classifier)
+	name := dependency.key
 	if d.byName == nil {
 		d.byName = map[string]mergedPluginDependency{}
 	}
@@ -925,10 +938,7 @@ func mergeBuildPlugins(plugins []MavenLockBuildPlugin, lockfile MavenLockFile, c
 			current.coordinates.unresolvedVersion = previous.unresolvedVersion
 		}
 		for _, dependency := range plugin.Dependencies {
-			current.dependencies.set(mergedPluginDependency{
-				declaration: dependency,
-				coordinates: dependency.resolveCoordinates(lockfile, context),
-			})
+			current.dependencies.set(newMergedPluginDependency(dependency, lockfile, context))
 		}
 	}
 

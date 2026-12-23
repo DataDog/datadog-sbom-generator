@@ -3501,3 +3501,34 @@ func TestMavenLock_UnresolvedPluginVersionOverride(t *testing.T) {
 		},
 	})
 }
+
+func TestParseMavenLock_BuildPluginDependencyClassifierProperty(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+
+	path := filepath.FromSlash(filepath.Join(dir, "../fixtures/maven/build-plugin-dependency-classifier-property.xml"))
+	packages, err := java.ParseMavenLock(path)
+	require.NoError(t, err)
+
+	// The type and classifier are resolved before matching the managed dependency: ${native.classifier} is
+	// natives-linux, so the declared 3.3.4 replaces the managed 3.3.3.
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
+		{
+			Name:           "org.codehaus.mojo:exec-maven-plugin",
+			Version:        "3.5.0",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			Name:           "org.lwjgl:lwjgl",
+			Version:        "3.3.4",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+	})
+}
