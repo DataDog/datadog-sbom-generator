@@ -623,6 +623,76 @@ autoScalaLibrary in IntegrationTest := false
 		assert.Equal(t, "2.13.14", scalaLib.Version)
 	})
 
+	t.Run("unresolvable := preserves prior dependencies and warns", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+autoScalaLibrary := false
+libraryDependencies += "com.example" % "kept" % "1.0.0"
+libraryDependencies := libraryDependencies.value ++ Seq("com.example" % "dynamic" % "2.0.0")
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		require.Len(t, rep.warnings, 1)
+		require.Len(t, pkgs, 1)
+		assert.Equal(t, "com.example:kept", pkgs[0].Name)
+	})
+
+	t.Run("harmless pomOnly/jar/branch, postfix modifiers, excludeAll shorthand/partial warning, and hidden config scope", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+autoScalaLibrary := false
+val CompileOnly = config("compile-only").hide
+libraryDependencies ++= Seq(
+  ("com.example" % "pom-dep" % "1.0.0").pomOnly(),
+  ("com.example" % "jar-dep" % "1.0.0").jar().branch("main"),
+  ("com.example" % "postfix-intrans" % "1.0.0" intransitive),
+  ("com.example" % "postfix-sources" % "1.0.0" withSources),
+  ("com.example" % "shorthand-excl" % "1.0.0").excludeAll("org.slf4j" % "slf4j-log4j12", "log4j"),
+  ("com.example" % "partial-excl" % "1.0.0").excludeAll(unknownRule(), "commons-logging"),
+  "com.example" % "hidden-cfg" % "1.0.0" % CompileOnly
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		require.Len(t, rep.warnings, 1)
+
+		pomDep, ok := findPkg(pkgs, "com.example:pom-dep", false)
+		require.True(t, ok)
+		assert.True(t, pomDep.RequiresTransitiveEnrichment)
+
+		jarDep, ok := findPkg(pkgs, "com.example:jar-dep", false)
+		require.True(t, ok)
+		assert.True(t, jarDep.RequiresTransitiveEnrichment)
+
+		postfixIntrans, ok := findPkg(pkgs, "com.example:postfix-intrans", false)
+		require.True(t, ok)
+		assert.False(t, postfixIntrans.RequiresTransitiveEnrichment)
+
+		postfixSources, ok := findPkg(pkgs, "com.example:postfix-sources", false)
+		require.True(t, ok)
+		assert.True(t, postfixSources.RequiresTransitiveEnrichment)
+
+		shorthandExcl, ok := findPkg(pkgs, "com.example:shorthand-excl", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"org.slf4j:slf4j-log4j12", "log4j:*"}, shorthandExcl.Exclusions)
+
+		partialExcl, ok := findPkg(pkgs, "com.example:partial-excl", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"commons-logging:*"}, partialExcl.Exclusions)
+
+		hiddenCfg, ok := findPkg(pkgs, "com.example:hidden-cfg", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"compile-only"}, hiddenCfg.DepGroups)
+	})
+
 	t.Run("Ivy dynamic ranges route to VersionRange with empty Version", func(t *testing.T) {
 		t.Parallel()
 

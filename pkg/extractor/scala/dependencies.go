@@ -87,6 +87,9 @@ var harmlessModuleModifiers = map[string]bool{
 	"inhibitIvy":  true,
 	"sources":     true,
 	"javadoc":     true,
+	"pomOnly":     true,
+	"jar":         true,
+	"branch":      true,
 }
 
 // ExtractDependencies statically extracts direct Maven-ecosystem dependencies,
@@ -344,20 +347,23 @@ func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *conf
 			*dst = append(*dst, dep)
 		}
 	case "++=":
-		items := d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint)
-		*dst = append(*dst, buckets.stampAll(items)...)
+		if items, ok := d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint); ok {
+			*dst = append(*dst, buckets.stampAll(items)...)
+		}
 	case ":=":
-		*dst = buckets.stampAll(d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint))
+		if items, ok := d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint); ok {
+			*dst = buckets.stampAll(items)
+		}
 	case "~=":
 		d.applyTransform(rhsRef, ctx, defaultGroups, isConstraint, buckets, dst)
 	}
 }
 
-func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool) []extractedDep {
+func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool) ([]extractedDep, bool) {
 	refs, ok := ctx.eval.EvalRefExprSeq(seqRef)
 	if !ok {
 		d.warnAt(seqRef.File, seqRef.Node, "skipping unresolvable dependency sequence expression")
-		return nil
+		return nil, false
 	}
 	out := make([]extractedDep, 0, len(refs))
 	for _, item := range refs {
@@ -366,7 +372,7 @@ func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGrou
 		}
 	}
 
-	return out
+	return out, true
 }
 
 func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool, buckets *configBuckets, dst *[]extractedDep) {
@@ -399,13 +405,16 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 			switch op.Utf8Text(rhsRef.File.Source) {
 			case "++":
 				if matchesParam(left) {
-					*dst = append(*dst, buckets.stampAll(d.evalDepSeq(rhsRef.withNode(right), ctx, defaultGroups, isConstraint))...)
+					if items, ok := d.evalDepSeq(rhsRef.withNode(right), ctx, defaultGroups, isConstraint); ok {
+						*dst = append(*dst, buckets.stampAll(items)...)
+					}
 
 					return
 				}
 				if matchesParam(right) {
-					added := buckets.stampAll(d.evalDepSeq(rhsRef.withNode(left), ctx, defaultGroups, isConstraint))
-					*dst = append(added, *dst...)
+					if added, ok := d.evalDepSeq(rhsRef.withNode(left), ctx, defaultGroups, isConstraint); ok {
+						*dst = append(buckets.stampAll(added), *dst...)
+					}
 
 					return
 				}
@@ -688,10 +697,10 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 			}
 		}
 	case "postfix_expression":
-		if op := node.ChildByFieldName("operator"); op != nil {
+		if operand, op := splitPostfixExpr(node); operand != nil && op != nil {
 			name := stripBackticks(op.Utf8Text(src))
 			if isIntransitiveModifier(name) {
-				pm, ok := d.parseModuleExpr(ref.withNode(node.ChildByFieldName("operand")), ctx, depth+1, visiting)
+				pm, ok := d.parseModuleExpr(ref.withNode(operand), ctx, depth+1, visiting)
 				if !ok || pm.skipped {
 					return pm, ok
 				}
@@ -700,7 +709,7 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 				return pm, true
 			}
 			if harmlessModuleModifiers[name] {
-				return d.parseModuleExpr(ref.withNode(node.ChildByFieldName("operand")), ctx, depth+1, visiting)
+				return d.parseModuleExpr(ref.withNode(operand), ctx, depth+1, visiting)
 			}
 		}
 	case "infix_expression":
@@ -830,13 +839,13 @@ func (d *depExtractor) peelSingleModifier(ref ExprRef, ctx targetEvalCtx) (*tree
 			}
 		}
 	case "postfix_expression":
-		if op := node.ChildByFieldName("operator"); op != nil {
+		if operand, op := splitPostfixExpr(node); operand != nil && op != nil {
 			name := stripBackticks(op.Utf8Text(src))
 			if isIntransitiveModifier(name) {
-				return node.ChildByFieldName("operand"), peeledModifier{intransitive: true}, true
+				return operand, peeledModifier{intransitive: true}, true
 			}
 			if harmlessModuleModifiers[name] {
-				return node.ChildByFieldName("operand"), peeledModifier{}, true
+				return operand, peeledModifier{}, true
 			}
 		}
 	case "infix_expression":
@@ -963,16 +972,19 @@ func (d *depExtractor) parseExcludeAllArgs(ref ExprRef, ctx targetEvalCtx, args 
 		if arg.Kind() == "vararg" {
 			children := collectCallArgs(arg)
 			if len(children) < 1 {
-				return nil, false
+				d.warnAt(ref.File, arg, "skipping unresolvable excludeAll rule")
+				continue
 			}
 			seqRefs, ok := ctx.eval.EvalRefExprSeq(ref.withNode(children[0]))
 			if !ok {
-				return nil, false
+				d.warnAt(ref.File, arg, "skipping unresolvable excludeAll rule")
+				continue
 			}
 			for _, item := range seqRefs {
 				excl, ok := d.parseExclusionRule(item, ctx, 0, make(map[*Binding]bool))
 				if !ok {
-					return nil, false
+					d.warnAt(item.File, item.Node, "skipping unresolvable excludeAll rule")
+					continue
 				}
 				if excl != "" && !slices.Contains(out, excl) {
 					out = append(out, excl)
@@ -983,7 +995,8 @@ func (d *depExtractor) parseExcludeAllArgs(ref ExprRef, ctx targetEvalCtx, args 
 		}
 		excl, ok := d.parseExclusionRule(ref.withNode(arg), ctx, 0, make(map[*Binding]bool))
 		if !ok {
-			return nil, false
+			d.warnAt(ref.File, arg, "skipping unresolvable excludeAll rule")
+			continue
 		}
 		if excl != "" && !slices.Contains(out, excl) {
 			out = append(out, excl)
@@ -1020,6 +1033,14 @@ func (d *depExtractor) parseExclusionRule(ref ExprRef, ctx targetEvalCtx, depth 
 		if bound, ok := ref.Env["_"]; ok {
 			return d.parseExclusionRule(bound, ctx, depth+1, visiting)
 		}
+	case "infix_expression":
+		if op := node.ChildByFieldName("operator"); op != nil && stripBackticks(op.Utf8Text(src)) == "%" {
+			org, okOrg := ctx.eval.EvalRefString(ref.withNode(node.ChildByFieldName("left")))
+			name, okName := ctx.eval.EvalRefString(ref.withNode(node.ChildByFieldName("right")))
+			if okOrg && okName && org != "" && name != "" {
+				return org + ":" + name, true
+			}
+		}
 	case "call_expression":
 		if b, ok := ctx.eval.resolveZeroArgCall(ref.File, ref.Scope, node); ok && !visiting[b] {
 			visiting[b] = true
@@ -1028,58 +1049,61 @@ func (d *depExtractor) parseExclusionRule(ref ExprRef, ctx targetEvalCtx, depth 
 			return d.parseExclusionRule(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
 		}
 		fn := node.ChildByFieldName("function")
-		if !hasPathSuffix(fn, src, "ExclusionRule") &&
-			!hasPathSuffix(fn, src, "ExclusionRule", "apply") &&
-			!hasPathSuffix(fn, src, "InclExclRule") {
-			return "", false
-		}
-		args := collectCallArgs(node.ChildByFieldName("arguments"))
-		org, name := "*", "*"
-		hasOrgOrName := false
-		var pos []*treesitter.Node
-		for _, arg := range args {
-			if arg.Kind() == "assignment_expression" {
-				k, v := arg.ChildByFieldName("left"), arg.ChildByFieldName("right")
-				if isIdent(k, src, "organization") || isIdent(k, src, "org") {
-					s, ok := ctx.eval.EvalRefString(ref.withNode(v))
-					if !ok || s == "" {
-						return "", false
+		if hasPathSuffix(fn, src, "ExclusionRule") ||
+			hasPathSuffix(fn, src, "ExclusionRule", "apply") ||
+			hasPathSuffix(fn, src, "InclExclRule") {
+			args := collectCallArgs(node.ChildByFieldName("arguments"))
+			org, name := "*", "*"
+			hasOrgOrName := false
+			var pos []*treesitter.Node
+			for _, arg := range args {
+				if arg.Kind() == "assignment_expression" {
+					k, v := arg.ChildByFieldName("left"), arg.ChildByFieldName("right")
+					if isIdent(k, src, "organization") || isIdent(k, src, "org") {
+						s, ok := ctx.eval.EvalRefString(ref.withNode(v))
+						if !ok || s == "" {
+							return "", false
+						}
+						org = s
+						hasOrgOrName = true
+					} else if isIdent(k, src, "name") {
+						s, ok := ctx.eval.EvalRefString(ref.withNode(v))
+						if !ok || s == "" {
+							return "", false
+						}
+						name = s
+						hasOrgOrName = true
 					}
-					org = s
-					hasOrgOrName = true
-				} else if isIdent(k, src, "name") {
-					s, ok := ctx.eval.EvalRefString(ref.withNode(v))
-					if !ok || s == "" {
-						return "", false
-					}
-					name = s
-					hasOrgOrName = true
+				} else {
+					pos = append(pos, arg)
 				}
-			} else {
-				pos = append(pos, arg)
 			}
-		}
-		if len(pos) >= 1 {
-			s, ok := ctx.eval.EvalRefString(ref.withNode(pos[0]))
-			if !ok || s == "" {
-				return "", false
+			if len(pos) >= 1 {
+				s, ok := ctx.eval.EvalRefString(ref.withNode(pos[0]))
+				if !ok || s == "" {
+					return "", false
+				}
+				org = s
+				hasOrgOrName = true
 			}
-			org = s
-			hasOrgOrName = true
-		}
-		if len(pos) >= 2 {
-			s, ok := ctx.eval.EvalRefString(ref.withNode(pos[1]))
-			if !ok || s == "" {
-				return "", false
+			if len(pos) >= 2 {
+				s, ok := ctx.eval.EvalRefString(ref.withNode(pos[1]))
+				if !ok || s == "" {
+					return "", false
+				}
+				name = s
+				hasOrgOrName = true
 			}
-			name = s
-			hasOrgOrName = true
-		}
-		if !hasOrgOrName {
-			return "", true
-		}
+			if !hasOrgOrName {
+				return "", true
+			}
 
-		return org + ":" + name, true
+			return org + ":" + name, true
+		}
+	}
+
+	if org, ok := ctx.eval.EvalRefString(ref.withNode(node)); ok && org != "" {
+		return org + ":*", true
 	}
 
 	return "", false
@@ -1181,8 +1205,16 @@ func (d *depExtractor) resolveConfigScopeRec(ref ExprRef, ctx targetEvalCtx, dep
 		}
 	}
 
-	// Custom sbt config: `config("fun") extend Test` or `config("it").extend(Test)`.
+	// Custom sbt config: `config("fun") extend Test`, `config("it").extend(Test)`, or `.hide`.
 	switch node.Kind() {
+	case "field_expression":
+		if isIdent(node.ChildByFieldName("field"), src, "hide") {
+			return d.resolveConfigScopeRec(ref.withNode(node.ChildByFieldName("value")), ctx, depth+1, visiting)
+		}
+	case "postfix_expression":
+		if operand, op := splitPostfixExpr(node); operand != nil && isIdent(op, src, "hide") {
+			return d.resolveConfigScopeRec(ref.withNode(operand), ctx, depth+1, visiting)
+		}
 	case "infix_expression":
 		if isIdent(node.ChildByFieldName("operator"), src, "extend") {
 			right := unwrapExpr(node.ChildByFieldName("right"))
@@ -1220,6 +1252,24 @@ func (d *depExtractor) resolveConfigScopeRec(ref ExprRef, ctx targetEvalCtx, dep
 	}
 
 	return nil, false
+}
+
+func splitPostfixExpr(node *treesitter.Node) (*treesitter.Node, *treesitter.Node) {
+	if node == nil || node.Kind() != "postfix_expression" {
+		return nil, nil
+	}
+	var children []*treesitter.Node
+	for i := range node.NamedChildCount() {
+		c := node.NamedChild(i)
+		if c != nil && !isCommentNode(c) {
+			children = append(children, c)
+		}
+	}
+	if len(children) != 2 {
+		return nil, nil
+	}
+
+	return children[0], children[1]
 }
 
 func nodeFilePosition(pf *ParsedFile, node *treesitter.Node) models.FilePosition {
