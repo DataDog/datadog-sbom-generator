@@ -585,3 +585,96 @@ lazy val app = (project in file("app"))
 		assert.Nil(t, idx.CrossScalaVersions("app"))
 	})
 }
+
+func TestProjectIndex_AutoScalaLibraryPlatformsAliasesAndBuckets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("autoScalaLibrary precedence and boolean vals", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+val disableAuto = false
+ThisBuild / scalaVersion := "2.13.14"
+ThisBuild / autoScalaLibrary := disableAuto
+lazy val javaOnly = project in file("java-only")
+lazy val scalaApp = (project in file("scala-app")).settings(
+  autoScalaLibrary := true
+)
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		assert.False(t, idx.AutoScalaLibrary("javaOnly"))
+		assert.True(t, idx.AutoScalaLibrary("scalaApp"))
+		assert.False(t, idx.AutoScalaLibrary(""))
+	})
+
+	t.Run("platforms via enablePlugins, sbt 2 platform setting, and crossProject", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+enablePlugins(ScalaJSPlugin)
+scalaVersion := "3.3.3"
+
+lazy val web = (project in file("web")).enablePlugins(org.scalajs.sbtplugin.ScalaJSPlugin)
+lazy val nat = (project in file("nat")).enablePlugins(ScalaNativePlugin)
+lazy val sbt2Js = (project in file("sbt2-js")).settings(platform := Platform.js)
+lazy val shared = crossProject(JSPlatform, JVMPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .in(file("shared"))
+  .settings(libraryDependencies += "org.typelevel" %%% "cats-core" % "2.12.0")
+  .jvmSettings(libraryDependencies += "ch.qos.logback" % "logback-classic" % "1.5.6")
+  .jsSettings(libraryDependencies += "org.scala-js" %%% "scalajs-dom" % "2.8.0")
+  .nativeSettings(libraryDependencies += "com.armanbilge" %%% "epollcat" % "0.1.6")
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		assert.Equal(t, []scala.Platform{scala.PlatformJS}, idx.Platforms(""))
+		assert.Equal(t, []scala.Platform{scala.PlatformJS}, idx.Platforms("web"))
+		assert.Equal(t, []scala.Platform{scala.PlatformNative}, idx.Platforms("nat"))
+		assert.Equal(t, []scala.Platform{scala.PlatformJS}, idx.Platforms("sbt2Js"))
+		assert.Equal(t, []scala.Platform{scala.PlatformJS, scala.PlatformJVM, scala.PlatformNative}, idx.Platforms("shared"))
+
+		shared, ok := idx.Subproject("shared")
+		require.True(t, ok)
+		assert.Equal(t, "shared", shared.Dir)
+		assert.Len(t, shared.PlatformSettings[scala.PlatformJVM], 1)
+		assert.Len(t, shared.PlatformSettings[scala.PlatformJS], 1)
+		assert.Len(t, shared.PlatformSettings[scala.PlatformNative], 1)
+	})
+
+	t.Run("setting aliases, zero-arg def settings, and scoped setting buckets", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, map[string]string{
+			"Aliases.scala": `
+object Aliases {
+  val sv = scalaVersion
+  def common() = Seq(ThisBuild / sv := "2.13.14")
+}
+`,
+		}, map[string]string{
+			"build.sbt": `
+Global / libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+Aliases.common()
+libraryDependencies += "com.google.guava" % "guava" % "33.0.0-jre"
+lazy val svc = (project in file("svc")).settings(
+  libraryDependencies += "org.typelevel" %% "cats-core" % "2.12.0"
+)
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		v, ref, ok := idx.ScalaVersionWithRef("svc")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+		assert.NotNil(t, ref.Node)
+		assert.Len(t, idx.GlobalSettings(), 1)
+		assert.Len(t, idx.ThisBuildSettings(), 1)
+		assert.Len(t, idx.RootSettings(), 1)
+		assert.Len(t, idx.ProjectSettings("svc"), 1)
+	})
+}
