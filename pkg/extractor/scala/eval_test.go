@@ -243,3 +243,125 @@ val badSeq = Seq("2.13.14", doesNotExist)
 		assert.Nil(t, gotSeq)
 	})
 }
+
+func TestEvaluator_DefsSettingMapAndScalaContext(t *testing.T) {
+	t.Parallel()
+
+	projectFiles := map[string]string{
+		"Deps.scala": `
+object Deps {
+  def catsVersion = "2.12.0"
+  def modules(): Seq[String] = Seq("core", "kernel")
+  val settingVer = Def.setting("1.5.0")
+  val settingBlock = sbt.Def.setting {
+    "2.0.0"
+  }
+  val settingSeq = Def.setting(Seq("a", "b"))
+}
+`,
+	}
+	sbtSrc := `
+val fromDef = Deps.catsVersion
+val fromDefCall = Deps.modules()
+val fromSetting = Deps.settingVer
+val fromSettingBlock = Deps.settingBlock
+val fromSettingSeq = Deps.settingSeq
+val mappedPlaceholder = Deps.modules().map("cats-" + _)
+val mappedLambda = Seq("core", "kernel").map(m => s"cats-$m")
+val mappedTypedLambda = Seq("core", "kernel").map((m: String) => "cats-" + m)
+val mappedBraced = Seq("core", "kernel").map { m => "cats-" + m }
+val mappedCase = Seq("core", "kernel").map { case m => "cats-" + m }
+val mappedInfix = Seq("core", "kernel") map ("cats-" + _)
+val mappedChained = Seq("core", "kernel").map("cats-" + _).map(_ + "-lib")
+val mappedBadFn = Seq("core").map(unknownHelper)
+val mappedTwoWildcards = Seq("core").map(_ + _)
+val mappedGuardedCase = Seq("core").map { case m if m.nonEmpty => m }
+val scalaVerVal = scalaVersion.value
+val scalaBinVal = scalaBinaryVersion.value
+val scalaVerInterp = s"reflect-${scalaVersion.value}"
+`
+
+	build := parseTestBuild(t, projectFiles, map[string]string{"build.sbt": sbtSrc})
+	st := scala.NewSymbolTable(build)
+	eval := scala.NewEvaluator(st)
+	sbt := build.SbtFiles[0]
+
+	strCases := []struct {
+		name string
+		want string
+	}{
+		{"fromDef", "2.12.0"},
+		{"fromSetting", "1.5.0"},
+		{"fromSettingBlock", "2.0.0"},
+	}
+	for _, tt := range strCases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b, ok := st.Resolve(sbt, "", tt.name)
+			require.True(t, ok)
+			got, file, node, ok := eval.EvalRefStringWithNode(scala.ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope})
+			require.True(t, ok)
+			assert.Equal(t, tt.want, got)
+			assert.NotNil(t, file)
+			assert.NotNil(t, node)
+		})
+	}
+
+	seqCases := []struct {
+		name string
+		want []string
+	}{
+		{"fromDefCall", []string{"core", "kernel"}},
+		{"fromSettingSeq", []string{"a", "b"}},
+		{"mappedPlaceholder", []string{"cats-core", "cats-kernel"}},
+		{"mappedLambda", []string{"cats-core", "cats-kernel"}},
+		{"mappedTypedLambda", []string{"cats-core", "cats-kernel"}},
+		{"mappedBraced", []string{"cats-core", "cats-kernel"}},
+		{"mappedCase", []string{"cats-core", "cats-kernel"}},
+		{"mappedInfix", []string{"cats-core", "cats-kernel"}},
+		{"mappedChained", []string{"cats-core-lib", "cats-kernel-lib"}},
+	}
+	for _, tt := range seqCases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b, ok := st.Resolve(sbt, "", tt.name)
+			require.True(t, ok)
+			got, ok := eval.EvalStringSeq(b.File, b.Scope, b.ValueNode)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	for _, bad := range []string{"mappedBadFn", "mappedTwoWildcards", "mappedGuardedCase"} {
+		t.Run(bad, func(t *testing.T) {
+			t.Parallel()
+			b, ok := st.Resolve(sbt, "", bad)
+			require.True(t, ok)
+			got, ok := eval.EvalExprSeq(b.File, b.Scope, b.ValueNode)
+			assert.False(t, ok)
+			assert.Nil(t, got)
+		})
+	}
+
+	t.Run("scalaVersion.value and scalaBinaryVersion.value context", func(t *testing.T) {
+		t.Parallel()
+		evalWithScala := eval.WithScalaVersion("2.13.14")
+
+		for _, tc := range []struct {
+			name string
+			want string
+		}{
+			{"scalaVerVal", "2.13.14"},
+			{"scalaBinVal", "2.13"},
+			{"scalaVerInterp", "reflect-2.13.14"},
+		} {
+			b, ok := st.Resolve(sbt, "", tc.name)
+			require.True(t, ok)
+			_, ok = eval.EvalString(b.File, b.Scope, b.ValueNode)
+			assert.False(t, ok)
+			got, ok := evalWithScala.EvalString(b.File, b.Scope, b.ValueNode)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, got)
+		}
+	})
+}
