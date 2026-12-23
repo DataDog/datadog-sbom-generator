@@ -425,6 +425,18 @@ lazy val svc = project
 		v, ok = globalIdx.ScalaVersion("svc")
 		require.True(t, ok)
 		assert.Equal(t, "2.12.20", v)
+
+		rootBuild := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+scalaVersion := crossScalaVersions.value.head
+lazy val root = (project in file(".")).settings(crossScalaVersions := Seq("3.3.3"))
+`,
+		})
+
+		rootIdx := scala.NewProjectIndex(rootBuild, scala.NewEvaluator(scala.NewSymbolTable(rootBuild)))
+		v, ok = rootIdx.ScalaVersion("root")
+		require.True(t, ok)
+		assert.Equal(t, "3.3.3", v)
 	})
 
 	t.Run("top-level Seq and shared settings references in root build.sbt", func(t *testing.T) {
