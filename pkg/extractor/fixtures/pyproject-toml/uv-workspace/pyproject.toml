@@ -1,0 +1,24 @@
+[project]
+name = "ws-root"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "train",
+    "wandb==0.30.0",
+]
+
+[project.optional-dependencies]
+registry = ["mlflow-skinny>=3.2,<4"]
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["train", "infra/clusters"]
+
+[tool.uv.sources]
+train = { workspace = true }
+clusters = { workspace = true }

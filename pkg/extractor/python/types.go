@@ -132,6 +132,9 @@ type UvLockPackageSource struct {
 
 type uvDependency struct {
 	Name string `toml:"name"`
+	// Version is set when the lockfile resolves several versions of Name, to tell which one the
+	// dependency is on.
+	Version string `toml:"version"`
 }
 
 type uvPackageMetadata struct {
@@ -144,15 +147,22 @@ type uvMetadata struct {
 }
 
 type UvLockPackage struct {
-	Name            string                    `toml:"name"`
-	Version         string                    `toml:"version"`
-	Source          UvLockPackageSource       `toml:"source"`
-	Dependencies    []uvDependency            `toml:"dependencies"`
-	DevDependencies map[string][]uvDependency `toml:"dev-dependencies"`
+	Name                 string                    `toml:"name"`
+	Version              string                    `toml:"version"`
+	Source               UvLockPackageSource       `toml:"source"`
+	Dependencies         []uvDependency            `toml:"dependencies"`
+	OptionalDependencies map[string][]uvDependency `toml:"optional-dependencies"`
+	DevDependencies      map[string][]uvDependency `toml:"dev-dependencies"`
+}
+
+// uvManifest lists the workspace members of a uv lockfile, root included, by package name.
+type uvManifest struct {
+	Members []string `toml:"members"`
 }
 
 type UvLockFile struct {
 	Version  int               `toml:"version"`
+	Manifest uvManifest        `toml:"manifest"`
 	Packages []*UvLockPackage  `toml:"package"`
 	Metadata uvPackageMetadata `toml:"package.metadata"`
 }

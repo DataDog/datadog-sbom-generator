@@ -1,0 +1,116 @@
+version = 1
+revision = 2
+requires-python = ">=3.12"
+
+[manifest]
+members = [
+    "clusters",
+    "train",
+    "ws-root",
+]
+
+[[package]]
+name = "clusters"
+version = "0.1.0"
+source = { editable = "infra/clusters" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pydantic", specifier = ">=2.11" }]
+
+[[package]]
+name = "mlflow-skinny"
+version = "3.17.2"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "numpy"
+version = "2.3.1"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "pydantic"
+version = "2.13.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+
+[[package]]
+name = "pytest"
+version = "8.3.5"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "train"
+version = "0.1.0"
+source = { editable = "train" }
+dependencies = [
+    { name = "clusters" },
+    { name = "numpy" },
+]
+
+[package.optional-dependencies]
+harmony = [
+    { name = "mlflow-skinny" },
+    { name = "wandb" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "clusters", editable = "infra/clusters" },
+    { name = "mlflow-skinny", marker = "extra == 'harmony'", specifier = ">=3.4.0" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "wandb", marker = "extra == 'harmony'", specifier = ">=0.19.11" },
+]
+provides-extras = ["harmony"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.3" }]
+
+[[package]]
+name = "typing-extensions"
+version = "4.15.0"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "wandb"
+version = "0.30.0"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "ws-root"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "train" },
+    { name = "wandb" },
+]
+
+[package.optional-dependencies]
+registry = [
+    { name = "mlflow-skinny" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mlflow-skinny", marker = "extra == 'registry'", specifier = ">=3.2,<4" },
+    { name = "train", editable = "train" },
+    { name = "wandb", specifier = "==0.30.0" },
+]
+provides-extras = ["registry"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.3" }]
