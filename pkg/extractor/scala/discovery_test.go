@@ -1,6 +1,7 @@
 package scala_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,7 +21,51 @@ func writeTestFiles(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-func TestDiscoverBuildRoots(t *testing.T) {
+// discoverBuildRootsForTest simulates the scanner walk calling IsBuildRootTrigger
+// and CollectBuildRoot while honoring excluded directories and per-root error isolation.
+func discoverBuildRootsForTest(t *testing.T, scanRoot string, excludedRelDirs ...string) []scala.BuildRoot {
+	t.Helper()
+
+	excluded := make(map[string]struct{}, len(excludedRelDirs))
+	for _, rel := range excludedRelDirs {
+		excluded[filepath.Join(scanRoot, filepath.FromSlash(rel))] = struct{}{}
+	}
+
+	var roots []scala.BuildRoot
+	err := filepath.WalkDir(scanRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if _, skip := excluded[path]; skip {
+				return filepath.SkipDir
+			}
+
+			return nil
+		}
+		if !scala.IsBuildRootTrigger(path, scanRoot) {
+			return nil
+		}
+
+		rootDir := filepath.Dir(path)
+		if filepath.Base(path) == "build.properties" {
+			rootDir = filepath.Dir(rootDir)
+		}
+
+		root, collectErr := scala.CollectBuildRoot(rootDir)
+		if collectErr != nil {
+			return collectErr
+		}
+		roots = append(roots, root)
+
+		return nil
+	})
+	require.NoError(t, err)
+
+	return roots
+}
+
+func TestBuildRootDiscovery(t *testing.T) {
 	t.Parallel()
 
 	t.Run("build.sbt only root", func(t *testing.T) {
@@ -31,8 +76,7 @@ func TestDiscoverBuildRoots(t *testing.T) {
 			"build.sbt": `name := "demo"`,
 		})
 
-		roots, err := scala.DiscoverBuildRoots(dir)
-		require.NoError(t, err)
+		roots := discoverBuildRootsForTest(t, dir)
 		require.Len(t, roots, 1)
 		assert.Equal(t, dir, roots[0].Dir)
 		assert.Equal(t, filepath.Join(dir, "build.sbt"), roots[0].TriggerFile)
@@ -50,8 +94,7 @@ func TestDiscoverBuildRoots(t *testing.T) {
 			"project/Build.scala":      "object Build {}\n",
 		})
 
-		roots, err := scala.DiscoverBuildRoots(dir)
-		require.NoError(t, err)
+		roots := discoverBuildRootsForTest(t, dir)
 		require.Len(t, roots, 1)
 		assert.Equal(t, dir, roots[0].Dir)
 		assert.Equal(t, filepath.Join(dir, filepath.FromSlash("project/build.properties")), roots[0].TriggerFile)
@@ -71,8 +114,7 @@ func TestDiscoverBuildRoots(t *testing.T) {
 			"other-props/project/build.properties": "java.version=21\n",
 		})
 
-		roots, err := scala.DiscoverBuildRoots(dir)
-		require.NoError(t, err)
+		roots := discoverBuildRootsForTest(t, dir)
 		assert.Empty(t, roots)
 	})
 
@@ -96,8 +138,7 @@ func TestDiscoverBuildRoots(t *testing.T) {
 		// Directories ending in .sbt must not be treated as files.
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "ignored.sbt"), 0755))
 
-		roots, err := scala.DiscoverBuildRoots(dir)
-		require.NoError(t, err)
+		roots := discoverBuildRootsForTest(t, dir)
 		require.Len(t, roots, 1)
 
 		root := roots[0]
@@ -114,7 +155,7 @@ func TestDiscoverBuildRoots(t *testing.T) {
 		assert.False(t, root.BuildProperties.IsSbt2())
 	})
 
-	t.Run("discovers nested independent build roots separately", func(t *testing.T) {
+	t.Run("discovers nested independent build roots separately and respects exclusions", func(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
@@ -124,10 +165,10 @@ func TestDiscoverBuildRoots(t *testing.T) {
 			"samples/hello/build.sbt":                      `name := "hello"`,
 			"documentation/guide/project/build.properties": "sbt.version=2.0.0\n",
 			"documentation/guide/project/Guide.scala":      "object Guide:\n  val v = 1\n",
+			"ignored/build.sbt":                            `name := "excluded"`,
 		})
 
-		roots, err := scala.DiscoverBuildRoots(dir)
-		require.NoError(t, err)
+		roots := discoverBuildRootsForTest(t, dir, "ignored")
 		require.Len(t, roots, 3)
 
 		gotDirs := []string{roots[0].Dir, roots[1].Dir, roots[2].Dir}
@@ -152,36 +193,9 @@ func TestDiscoverBuildRoots(t *testing.T) {
 			"samples/standalone/build.sbt": `name := "standalone"`,
 		})
 
-		roots, err := scala.DiscoverBuildRoots(dir)
-		require.NoError(t, err)
+		roots := discoverBuildRootsForTest(t, dir)
 		require.Len(t, roots, 1)
 		assert.Equal(t, filepath.Join(dir, filepath.FromSlash("samples/standalone")), roots[0].Dir)
-	})
-
-	t.Run("rejects meta-build when traversal starts inside enclosing project/ subtree", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-		writeTestFiles(t, dir, map[string]string{
-			"repo/build.sbt":                        `name := "root"`,
-			"repo/project/build.sbt":                `name := "meta"`,
-			"repo/project/project/build.properties": "sbt.version=1.10.7\n",
-			"standalone/project/build.sbt":          `name := "repo-literally-named-project"`,
-		})
-
-		metaRoots, err := scala.DiscoverBuildRoots(filepath.Join(dir, filepath.FromSlash("repo/project")))
-		require.NoError(t, err)
-		assert.Empty(t, metaRoots)
-
-		metaMetaRoots, err := scala.DiscoverBuildRoots(filepath.Join(dir, filepath.FromSlash("repo/project/project")))
-		require.NoError(t, err)
-		assert.Empty(t, metaMetaRoots)
-
-		standaloneDir := filepath.Join(dir, filepath.FromSlash("standalone/project"))
-		standaloneRoots, err := scala.DiscoverBuildRoots(standaloneDir)
-		require.NoError(t, err)
-		require.Len(t, standaloneRoots, 1)
-		assert.Equal(t, standaloneDir, standaloneRoots[0].Dir)
 	})
 }
 
@@ -202,6 +216,13 @@ func TestIsBuildRootTrigger(t *testing.T) {
 		"non-sbt/project/build.properties":            "# sbt.version=1.10.7\n",
 		"stray/build.properties":                      "sbt.version=1.10.7\n",
 		"named-project/project/build.sbt":             `name := "repo-literally-named-project"`,
+		"pom-build/build.sbt":                         `name := "spark"`,
+		"pom-build/project/SparkBuild.scala":          "import com.typesafe.sbt.pom.PomBuild\nobject SparkBuild extends PomBuild {}\n",
+		"pom-build/project/build.sbt":                 `name := "spark-meta"`,
+		"pom-props/project/build.properties":          "sbt.version=1.10.7\n",
+		"pom-props/project/plugins.sbt":               `addSbtPlugin("com.typesafe.sbt" % "sbt-pom-reader" % "2.1.0")`,
+		"dual-build/pom.xml":                          "<project/>",
+		"dual-build/build.sbt":                        `name := "dual-build"`,
 	})
 
 	tests := []struct {
@@ -221,6 +242,10 @@ func TestIsBuildRootTrigger(t *testing.T) {
 		{name: "commented build.properties rejected", path: "non-sbt/project/build.properties", want: false},
 		{name: "build.properties outside project/ rejected", path: "stray/build.properties", want: false},
 		{name: "repo literally named project/ with no enclosing root triggers", path: "named-project/project/build.sbt", want: true},
+		{name: "PomBuild root build.sbt rejected", path: "pom-build/build.sbt", want: false},
+		{name: "PomBuild meta-build project/build.sbt rejected", path: "pom-build/project/build.sbt", want: false},
+		{name: "PomBuild build.properties-only root rejected", path: "pom-props/project/build.properties", want: false},
+		{name: "normal sbt root alongside pom.xml triggers", path: "dual-build/build.sbt", want: true},
 		{name: "missing file rejected", path: "missing/build.sbt", want: false},
 	}
 
@@ -228,10 +253,31 @@ func TestIsBuildRootTrigger(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := scala.IsBuildRootTrigger(filepath.Join(dir, filepath.FromSlash(tt.path)))
+			got := scala.IsBuildRootTrigger(filepath.Join(dir, filepath.FromSlash(tt.path)), dir)
 			assert.Equal(t, tt.want, got)
 		})
 	}
+
+	t.Run("does not inspect ancestor build.sbt above scanRoot", func(t *testing.T) {
+		t.Parallel()
+
+		outer := t.TempDir()
+		writeTestFiles(t, outer, map[string]string{
+			"build.sbt":                                   `name := "stray-ancestor"`,
+			"project/repo/build.sbt":                      `name := "checked-out-repo"`,
+			"project/repo/nested/build.sbt":               `name := "nested"`,
+			"project/repo/project/build.sbt":              `name := "in-repo-meta"`,
+			"project/props-repo/project/build.properties": "sbt.version=1.10.7\n",
+		})
+
+		repoRoot := filepath.Join(outer, filepath.FromSlash("project/repo"))
+		assert.True(t, scala.IsBuildRootTrigger(filepath.Join(repoRoot, "build.sbt"), repoRoot))
+		assert.True(t, scala.IsBuildRootTrigger(filepath.Join(repoRoot, filepath.FromSlash("nested/build.sbt")), repoRoot))
+		assert.False(t, scala.IsBuildRootTrigger(filepath.Join(repoRoot, filepath.FromSlash("project/build.sbt")), repoRoot))
+
+		propsRoot := filepath.Join(outer, filepath.FromSlash("project/props-repo"))
+		assert.True(t, scala.IsBuildRootTrigger(filepath.Join(propsRoot, filepath.FromSlash("project/build.properties")), propsRoot))
+	})
 }
 
 func TestIsPomBuild(t *testing.T) {

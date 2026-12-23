@@ -25,7 +25,8 @@ func (p BuildProperties) IsSbt2() bool {
 }
 
 // ParseBuildProperties parses a Java .properties file for sbt.version,
-// ignoring blank lines, whitespace, and # or ! comment lines.
+// ignoring blank lines, whitespace, and # or ! comment lines, and accepting
+// '=', ':', or horizontal whitespace as key/value separators.
 func ParseBuildProperties(content []byte) BuildProperties {
 	text := strings.TrimPrefix(string(content), "\ufeff")
 
@@ -36,21 +37,33 @@ func ParseBuildProperties(content []byte) BuildProperties {
 			continue
 		}
 
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
+		key, version := splitPropertyLine(line)
+		if key != sbtVersionKey {
 			continue
 		}
 
-		if strings.TrimSpace(key) != sbtVersionKey {
-			continue
-		}
-
-		version := strings.TrimSpace(val)
 		props.SbtVersion = version
 		props.MajorVersion = parseMajorVersion(version)
 	}
 
 	return props
+}
+
+// splitPropertyLine splits a trimmed Java .properties line into key and value
+// using '=', ':', or horizontal whitespace (' ', '\t', '\f') as the separator.
+func splitPropertyLine(line string) (string, string) {
+	sepIdx := strings.IndexAny(line, "=: \t\f")
+	if sepIdx < 0 {
+		return line, ""
+	}
+
+	key := line[:sepIdx]
+	rest := strings.TrimLeft(line[sepIdx:], " \t\f")
+	if rest != "" && (rest[0] == '=' || rest[0] == ':') {
+		rest = strings.TrimLeft(rest[1:], " \t\f")
+	}
+
+	return key, rest
 }
 
 // ReadBuildProperties reads and parses a project/build.properties file.

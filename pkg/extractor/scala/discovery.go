@@ -1,7 +1,6 @@
 package scala
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +25,8 @@ type BuildRoot struct {
 // CollectBuildRoot gathers the root *.sbt files, project/*.scala files, and
 // project/build.properties metadata for a single sbt build root directory.
 // Meta-meta builds (project/project/) and project/plugins.sbt are intentionally excluded.
+// Callers (the scanner walk in Phase 2) drive directory traversal so .gitignore,
+// --exclude, and per-file error isolation are preserved.
 func CollectBuildRoot(rootDir string) (BuildRoot, error) {
 	cleanDir := filepath.Clean(rootDir)
 	entries, err := os.ReadDir(cleanDir)
@@ -86,128 +87,105 @@ func CollectBuildRoot(rootDir string) (BuildRoot, error) {
 	return root, nil
 }
 
-// IsBuildRootTrigger reports whether path is the canonical trigger file for an sbt build root:
+// IsBuildRootTrigger reports whether path is the canonical trigger file for an eligible
+// non-PomBuild sbt build root within scanRoot:
 //   - <dir>/build.sbt when <dir> is not inside an enclosing sbt build root's project/ directory
 //   - <dir>/project/build.properties when <dir>/build.sbt does not exist, <dir> is not inside
 //     an enclosing sbt build root's project/ directory, and build.properties has an uncommented
 //     non-empty sbt.version entry.
-func IsBuildRootTrigger(path string) bool {
+//
+// Ancestor checks never inspect directories above scanRoot. Callers (the scanner walk in
+// Phase 2) drive traversal so .gitignore, --exclude, and per-file error isolation apply.
+func IsBuildRootTrigger(path, scanRoot string) bool {
 	cleanPath := filepath.Clean(path)
-	if !isRegularFile(cleanPath) {
+	rootDir, ok := candidateBuildRootDir(cleanPath)
+	if !ok {
 		return false
 	}
 
+	if buildRootTriggerFile(rootDir) != cleanPath {
+		return false
+	}
+	if isInsideMetaBuild(rootDir, scanRoot) {
+		return false
+	}
+
+	return !IsPomBuild(rootDir)
+}
+
+func candidateBuildRootDir(cleanPath string) (string, bool) {
 	base := filepath.Base(cleanPath)
 	if base == models.SbtBuildFilePath.String() {
-		return !isInsideMetaBuild(filepath.Dir(cleanPath))
+		return filepath.Dir(cleanPath), true
 	}
 
 	if base != buildPropertiesFileName {
-		return false
+		return "", false
 	}
 
 	parentDir := filepath.Dir(cleanPath)
 	if filepath.Base(parentDir) != projectDirName {
-		return false
+		return "", false
 	}
 
-	rootDir := filepath.Dir(parentDir)
-	if isRegularFile(filepath.Join(rootDir, models.SbtBuildFilePath.String())) {
-		return false
-	}
-	if isInsideMetaBuild(rootDir) {
-		return false
-	}
-
-	props, err := ReadBuildProperties(cleanPath)
-
-	return err == nil && props.HasSbtVersion()
+	return filepath.Dir(parentDir), true
 }
 
-// DiscoverBuildRoots walks rootDir and returns every non-PomBuild sbt build root.
-// Nested independent builds (e.g., samples/, documentation/) are returned as separate roots,
-// while each build root's project/ meta-build subtree is skipped.
-func DiscoverBuildRoots(rootDir string) ([]BuildRoot, error) {
-	cleanRoot := filepath.Clean(rootDir)
-	buildRootDirs := make(map[string]struct{})
-	var roots []BuildRoot
-
-	err := filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		if path == cleanRoot && isInsideMetaBuild(path) {
-			return filepath.SkipDir
-		}
-		if path != cleanRoot && d.Name() == ".git" {
-			return filepath.SkipDir
-		}
-		if path != cleanRoot && d.Name() == projectDirName {
-			if _, parentIsRoot := buildRootDirs[filepath.Dir(path)]; parentIsRoot {
-				return filepath.SkipDir
-			}
-		}
-
-		if !isDirectBuildRoot(path) {
-			return nil
-		}
-
-		// Record before checking IsPomBuild so a PomBuild root's project/ meta-build
-		// is still skipped rather than discovered as a standalone root.
-		buildRootDirs[path] = struct{}{}
-		if IsPomBuild(path) {
-			return nil
-		}
-
-		root, collectErr := CollectBuildRoot(path)
-		if collectErr != nil {
-			return collectErr
-		}
-		roots = append(roots, root)
-
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return roots, nil
-}
-
-func isDirectBuildRoot(dir string) bool {
-	if isRegularFile(filepath.Join(dir, models.SbtBuildFilePath.String())) {
-		return true
+// buildRootTriggerFile returns the canonical trigger file path for dir when dir directly
+// qualifies as an sbt build root, or "" otherwise.
+func buildRootTriggerFile(dir string) string {
+	buildSbt := filepath.Join(dir, models.SbtBuildFilePath.String())
+	if isRegularFile(buildSbt) {
+		return buildSbt
 	}
 
 	propsPath := filepath.Join(dir, projectDirName, buildPropertiesFileName)
 	if !isRegularFile(propsPath) {
-		return false
+		return ""
 	}
 
 	props, err := ReadBuildProperties(propsPath)
-
-	return err == nil && props.HasSbtVersion()
-}
-
-func isInsideMetaBuild(dir string) bool {
-	cur, err := filepath.Abs(dir)
-	if err != nil {
-		cur = filepath.Clean(dir)
+	if err != nil || !props.HasSbtVersion() {
+		return ""
 	}
 
+	return propsPath
+}
+
+// isInsideMetaBuild reports whether dir is inside an enclosing sbt build root's project/
+// directory without inspecting any directory above scanRoot.
+func isInsideMetaBuild(dir, scanRoot string) bool {
+	if scanRoot == "" {
+		return false
+	}
+
+	cur := absOrClean(dir)
+	bound := absOrClean(scanRoot)
+
 	for {
+		rel, err := filepath.Rel(bound, cur)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false
+		}
+
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			return false
 		}
-		if filepath.Base(cur) == projectDirName && isDirectBuildRoot(parent) {
+		if filepath.Base(cur) == projectDirName && buildRootTriggerFile(parent) != "" {
 			return true
 		}
 		cur = parent
 	}
+}
+
+func absOrClean(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+
+	return abs
 }
 
 func isRegularFile(path string) bool {
