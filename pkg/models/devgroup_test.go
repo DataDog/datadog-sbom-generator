@@ -22,6 +22,9 @@ func TestIsDevGroup_Maven(t *testing.T) {
 		{name: "runtime", scopes: []string{"runtime"}, isDevGroup: false},
 		{name: "test", scopes: []string{"test"}, isDevGroup: true},
 		{name: "system", scopes: []string{"system"}, isDevGroup: false},
+		// Build plugins, extensions and plugin dependencies
+		{name: "build", scopes: []string{"build"}, isDevGroup: true},
+		{name: "build and runtime", scopes: []string{"build", "runtime"}, isDevGroup: false},
 	}
 
 	runTestCases(t, models.EcosystemMaven, testCases)

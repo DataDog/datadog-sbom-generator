@@ -83,7 +83,9 @@ func newConstraintScope(pkgs []extractor.PackageDetails) constraintScope {
 		scope.pomByDir[filepath.Dir(pom)] = pom
 
 		if !pkg.IsVersionConstraint {
-			if pkg.BlockLocation.Filename != "" {
+			// Build plugins and their dependencies are not project dependencies: an aggregator declaring only them
+			// still has nothing that inherits its pins.
+			if pkg.BlockLocation.Filename != "" && !slices.Contains(pkg.DepGroups, string(models.DepGroupBuild)) {
 				scope.depsDirs[filepath.Dir(pkg.BlockLocation.Filename)] = true
 			}
 

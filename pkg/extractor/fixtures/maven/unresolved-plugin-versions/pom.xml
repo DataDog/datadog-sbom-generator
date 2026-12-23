@@ -1,0 +1,57 @@
+<project>
+  <parent>
+    <groupId>com.mycompany.app</groupId>
+    <artifactId>parent</artifactId>
+    <version>1</version>
+    <relativePath>parent.xml</relativePath>
+  </parent>
+  <artifactId>child</artifactId>
+
+  <properties>
+    <exec.version>3.5.0</exec.version>
+    <asm.version>9.7.1${env.ASM_SUFFIX}</asm.version>
+  </properties>
+
+  <build>
+    <plugins>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>${env.COMPILER_VERSION}</version>
+      </plugin>
+      <plugin>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>${env.SUREFIRE_VERSION}</version>
+      </plugin>
+      <plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.2${env.JAR_SUFFIX}</version>
+      </plugin>
+      <plugin>
+        <groupId>org.${env.ORG}</groupId>
+        <artifactId>flatten-maven-plugin</artifactId>
+        <version>1.6.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.example</groupId>
+        <artifactId>build-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>${exec.version}</version>
+        <dependencies>
+          <dependency>
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm</artifactId>
+            <version>${asm.version}</version>
+          </dependency>
+          <dependency>
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm-util</artifactId>
+            <version>9.7.1</version>
+          </dependency>
+        </dependencies>
+      </plugin>
+    </plugins>
+  </build>
+</project>

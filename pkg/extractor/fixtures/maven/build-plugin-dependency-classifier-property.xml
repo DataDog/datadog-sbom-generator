@@ -1,0 +1,56 @@
+<project>
+  <groupId>com.mycompany.app</groupId>
+  <artifactId>app</artifactId>
+  <version>1</version>
+
+  <properties>
+    <native.classifier>natives-linux</native.classifier>
+    <native.type>jar</native.type>
+  </properties>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>exec-maven-plugin</artifactId>
+          <version>3.5.0</version>
+          <dependencies>
+            <dependency>
+              <groupId>org.lwjgl</groupId>
+              <artifactId>lwjgl</artifactId>
+              <version>3.3.3</version>
+              <classifier>natives-linux</classifier>
+            </dependency>
+            <dependency>
+              <groupId>org.ow2.asm</groupId>
+              <artifactId>asm</artifactId>
+              <version>9.6</version>
+            </dependency>
+          </dependencies>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <dependencies>
+          <dependency>
+            <groupId>org.lwjgl</groupId>
+            <artifactId>lwjgl</artifactId>
+            <version>3.3.4</version>
+            <type>${native.type}</type>
+            <classifier>${native.classifier}</classifier>
+          </dependency>
+          <dependency>
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm</artifactId>
+            <version>9.7.1</version>
+            <classifier>${env.ASM_CLASSIFIER}</classifier>
+          </dependency>
+        </dependencies>
+      </plugin>
+    </plugins>
+  </build>
+</project>
