@@ -77,6 +77,8 @@ func platformArtifactPrefix(platform Platform) string {
 		return "sjs1"
 	case PlatformNative:
 		return "native0.5"
+	case PlatformJVM:
+		return ""
 	default:
 		return ""
 	}

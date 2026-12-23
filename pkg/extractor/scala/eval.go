@@ -523,27 +523,29 @@ func parseLambdaExpr(node *treesitter.Node, src []byte) (string, *treesitter.Nod
 	if node.ChildByFieldName("type_parameters") != nil {
 		return "", nil, false
 	}
-	arrowIdx := -1
+	var arrowIdx uint
+	foundArrow := false
 	for i := range node.ChildCount() {
 		c := node.Child(i)
 		if c != nil && !c.IsNamed() && c.Utf8Text(src) == "=>" {
-			arrowIdx = int(i)
+			arrowIdx = i
+			foundArrow = true
 
 			break
 		}
 	}
-	if arrowIdx < 0 {
+	if !foundArrow {
 		return "", nil, false
 	}
 
 	var preNamed []*treesitter.Node
-	for i := range uint(arrowIdx) {
+	for i := range arrowIdx {
 		if c := node.Child(i); c != nil && c.IsNamed() && !isCommentNode(c) {
 			preNamed = append(preNamed, c)
 		}
 	}
 	var postNamed []*treesitter.Node
-	for i := uint(arrowIdx + 1); i < node.ChildCount(); i++ {
+	for i := arrowIdx + 1; i < node.ChildCount(); i++ {
 		if c := node.Child(i); c != nil && c.IsNamed() && !isCommentNode(c) {
 			postNamed = append(postNamed, c)
 		}
@@ -627,20 +629,22 @@ func parseCaseClause(clause *treesitter.Node, src []byte) (string, *treesitter.N
 		return "", nil, false
 	}
 
-	arrowIdx := -1
+	var arrowIdx uint
+	foundArrow := false
 	for i := range clause.ChildCount() {
 		c := clause.Child(i)
 		if c != nil && !c.IsNamed() && c.Utf8Text(src) == "=>" {
-			arrowIdx = int(i)
+			arrowIdx = i
+			foundArrow = true
 
 			break
 		}
 	}
-	if arrowIdx < 0 {
+	if !foundArrow {
 		return "", nil, false
 	}
 	var bodyNodes []*treesitter.Node
-	for i := uint(arrowIdx + 1); i < clause.ChildCount(); i++ {
+	for i := arrowIdx + 1; i < clause.ChildCount(); i++ {
 		if c := clause.Child(i); c != nil && c.IsNamed() && !isCommentNode(c) {
 			bodyNodes = append(bodyNodes, c)
 		}

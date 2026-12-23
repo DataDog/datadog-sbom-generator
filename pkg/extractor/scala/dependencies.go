@@ -13,21 +13,21 @@ import (
 )
 
 type extractedDep struct {
-	org           string
-	rawArtifact   string
-	operator      string
-	crossVersion  crossVersionKind
-	name          string
-	version       string
-	versionRange  string
-	depGroups     []string
-	exclusions    []string
-	lhsScope      string
-	blockLoc      models.FilePosition
-	namespaceLoc  *models.FilePosition
-	nameLoc       *models.FilePosition
-	versionLoc    *models.FilePosition
-	isConstraint  bool
+	org          string
+	rawArtifact  string
+	operator     string
+	crossVersion crossVersionKind
+	name         string
+	version      string
+	versionRange string
+	depGroups    []string
+	exclusions   []string
+	lhsScope     string
+	blockLoc     models.FilePosition
+	namespaceLoc *models.FilePosition
+	nameLoc      *models.FilePosition
+	versionLoc   *models.FilePosition
+	isConstraint bool
 }
 
 type parsedModule struct {
@@ -110,7 +110,9 @@ func (d *depExtractor) warnAt(pf *ParsedFile, node *treesitter.Node, format stri
 		path = pf.Path
 	}
 	if node != nil {
-		line = int(node.StartPosition().Row) + 1
+		if l, err := converter.SafeUIntToInt(node.StartPosition().Row + 1); err == nil {
+			line = l
+		}
 	}
 	prefixArgs := append([]any{path, line}, args...)
 	d.rep.Warnf("sbt: %s:%d: "+format+"\n", prefixArgs...)
@@ -243,13 +245,13 @@ func buildImplicitScalaDep(scalaVersion string, svRef ExprRef, explicitDeps []ex
 	}
 
 	return extractedDep{
-		org:        "org.scala-lang",
+		org:         "org.scala-lang",
 		rawArtifact: artifact,
-		operator:   "%",
-		name:       fullName,
-		version:    scalaVersion,
-		blockLoc:   blockLoc,
-		versionLoc: versionLoc,
+		operator:    "%",
+		name:        fullName,
+		version:     scalaVersion,
+		blockLoc:    blockLoc,
+		versionLoc:  versionLoc,
 	}, true
 }
 
@@ -318,7 +320,8 @@ func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *[]ex
 					filtered = append(filtered, existing)
 				}
 			}
-			*dst = append(filtered, items...)
+			filtered = append(filtered, items...)
+			*dst = filtered
 		}
 	case "~=":
 		d.applyTransform(rhsRef, ctx, defaultGroups, lhsScope, isConstraint, dst)
@@ -372,11 +375,13 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 			case "++":
 				if matchesParam(left) {
 					*dst = append(*dst, d.evalDepSeq(rhsRef.withNode(right), ctx, defaultGroups, lhsScope, isConstraint)...)
+
 					return
 				}
 				if matchesParam(right) {
 					added := d.evalDepSeq(rhsRef.withNode(left), ctx, defaultGroups, lhsScope, isConstraint)
 					*dst = append(added, *dst...)
+
 					return
 				}
 			case ":+":
@@ -384,6 +389,7 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(right), ctx, defaultGroups, lhsScope, isConstraint); ok {
 						*dst = append(*dst, dep)
 					}
+
 					return
 				}
 			case "+:", "::":
@@ -391,6 +397,7 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(left), ctx, defaultGroups, lhsScope, isConstraint); ok {
 						*dst = append([]extractedDep{dep}, *dst...)
 					}
+
 					return
 				}
 			case "map":
@@ -432,6 +439,7 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 				}
 			}
 			*dst = next
+
 			return
 		}
 	}
@@ -743,6 +751,7 @@ func (d *depExtractor) peelSingleModifier(ref ExprRef, ctx targetEvalCtx) (recv 
 		method := stripBackticks(fn.ChildByFieldName("field").Utf8Text(src))
 		args := collectCallArgs(node.ChildByFieldName("arguments"))
 		recv = fn.ChildByFieldName("value")
+
 		return d.parseModifierMethod(ref, ctx, recv, method, args)
 	case "field_expression":
 		field := node.ChildByFieldName("field")
@@ -780,6 +789,7 @@ func (d *depExtractor) peelSingleModifier(ref ExprRef, ctx targetEvalCtx) (recv 
 				args = []*treesitter.Node{r}
 			}
 		}
+
 		return d.parseModifierMethod(ref, ctx, recv, method, args)
 	}
 

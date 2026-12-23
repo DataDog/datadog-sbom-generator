@@ -1057,6 +1057,7 @@ func (p *ProjectIndex) parseSettingKeyInfoRec(pf *ParsedFile, scope string, node
 			if !ok {
 				return settingKeyInfo{}, false
 			}
+
 			return mergeKeyScope(inner, buildSc, cfgSc, cfgRef), true
 		case "in":
 			inner, ok := p.parseSettingKeyInfoRec(pf, scope, left, depth+1, visiting)
@@ -1067,6 +1068,7 @@ func (p *ProjectIndex) parseSettingKeyInfoRec(pf *ParsedFile, scope string, node
 			if !ok {
 				return settingKeyInfo{}, false
 			}
+
 			return mergeKeyScope(inner, buildSc, cfgSc, cfgRef), true
 		}
 	case "call_expression":

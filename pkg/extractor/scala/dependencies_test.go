@@ -18,10 +18,10 @@ type recordingReporter struct {
 	warnings []string
 }
 
-func (r *recordingReporter) Errorf(string, ...any)                                      {}
-func (r *recordingReporter) HasErrored() bool                                           { return false }
-func (r *recordingReporter) Infof(string, ...any)                                       {}
-func (r *recordingReporter) Verbosef(string, ...any)                                    {}
+func (r *recordingReporter) Errorf(string, ...any)                                        {}
+func (r *recordingReporter) HasErrored() bool                                             { return false }
+func (r *recordingReporter) Infof(string, ...any)                                         {}
+func (r *recordingReporter) Verbosef(string, ...any)                                      {}
 func (r *recordingReporter) PrintResult(*cli.Context, *models.VulnerabilityResults) error { return nil }
 func (r *recordingReporter) Warnf(format string, a ...any) {
 	r.warnings = append(r.warnings, fmt.Sprintf(format, a...))
@@ -102,14 +102,14 @@ dependencyOverrides ++= Seq(
 		assert.False(t, replacedFound, ":= should replace earlier libraryDependencies")
 
 		wantDirect := map[string]string{
-			"org.typelevel:cats-core_2.13":  "2.12.0",
-			"com.google.guava:guava":        "33.0.0-jre",
-			"io.circe:circe-core_2.13":      "0.14.9",
-			"io.circe:circe-parser_2.13":    "0.14.9",
-			"org.slf4j:slf4j-api":           "2.0.16",
+			"org.typelevel:cats-core_2.13":   "2.12.0",
+			"com.google.guava:guava":         "33.0.0-jre",
+			"io.circe:circe-core_2.13":       "0.14.9",
+			"io.circe:circe-parser_2.13":     "0.14.9",
+			"org.slf4j:slf4j-api":            "2.0.16",
 			"ch.qos.logback:logback-classic": "1.5.6",
-			"org.scalatest:scalatest_2.13":  "3.2.19",
-			"org.scala-lang:scala-library":  "2.13.14",
+			"org.scalatest:scalatest_2.13":   "3.2.19",
+			"org.scala-lang:scala-library":   "2.13.14",
 		}
 		for name, ver := range wantDirect {
 			p, ok := findPkg(pkgs, name, false)
@@ -315,17 +315,17 @@ lazy val shared = crossProject(JSPlatform, JVMPlatform, NativePlatform)
 		assert.Empty(t, rep.warnings)
 
 		want := map[string]string{
-			"org.slf4j:slf4j-api":                    "2.0.16",
-			"org.typelevel:cats-core_3":              "2.12.0",
-			"org.scala-lang:scala-compiler_3.3.3":    "3.3.3",
-			"com.example:legacy-lib_2.13":            "1.2.0",
-			"com.example:plain-java":                 "1.0.0",
-			"com.example:scala3-only_3":              "2.0.0",
-			"org.typelevel:kittens_3":                "3.3.0",
-			"org.typelevel:kittens_sjs1_3":           "3.3.0",
-			"org.typelevel:kittens_native0.5_3":      "3.3.0",
-			"org.scala-js:scalajs-dom_sjs1_3":        "2.8.0",
-			"com.armanbilge:epollcat_native0.5_3":    "0.1.6",
+			"org.slf4j:slf4j-api":                 "2.0.16",
+			"org.typelevel:cats-core_3":           "2.12.0",
+			"org.scala-lang:scala-compiler_3.3.3": "3.3.3",
+			"com.example:legacy-lib_2.13":         "1.2.0",
+			"com.example:plain-java":              "1.0.0",
+			"com.example:scala3-only_3":           "2.0.0",
+			"org.typelevel:kittens_3":             "3.3.0",
+			"org.typelevel:kittens_sjs1_3":        "3.3.0",
+			"org.typelevel:kittens_native0.5_3":   "3.3.0",
+			"org.scala-js:scalajs-dom_sjs1_3":     "2.8.0",
+			"com.armanbilge:epollcat_native0.5_3": "0.1.6",
 		}
 		require.Len(t, pkgs, len(want))
 		for name, ver := range want {
@@ -554,7 +554,7 @@ func TestExtractDependencies_PositionsAndGracefulDegradation(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, models.Position{Start: 2, End: 2}, cats.BlockLocation.Line)
 		assert.Equal(t, models.Position{Start: 24, End: 70}, cats.BlockLocation.Column)
-		assert.True(t, filepath.Base(cats.BlockLocation.Filename) == "build.sbt")
+		assert.Equal(t, "build.sbt", filepath.Base(cats.BlockLocation.Filename))
 
 		require.NotNil(t, cats.NamespaceLocation)
 		assert.Equal(t, models.Position{Start: 2, End: 2}, cats.NamespaceLocation.Line)
