@@ -345,7 +345,7 @@ func (p *ProjectIndex) resolvePlatformTarget(sp *Subproject, plat Platform) ([]E
 		p.applySettingWithState(entry.ref, platScope, &platBucket, false, 0, make(map[*Binding]bool), make(map[syntaxNodeKey]bool))
 	}
 	chain := []*versionScope{platScope}
-	if sp.Dir == "." {
+	if sp.Dir == "." || p.isSbt2 {
 		chain = append(chain, &p.rootScope)
 	}
 	chain = append(chain, &p.thisBuild, &p.globalScope)
@@ -1303,6 +1303,14 @@ func isCustomConfigExpr(node *treesitter.Node, src []byte) bool {
 		return false
 	}
 	switch node.Kind() {
+	case "field_expression":
+		if isIdent(node.ChildByFieldName("field"), src, "hide") {
+			return isCustomConfigExpr(node.ChildByFieldName("value"), src)
+		}
+	case "postfix_expression":
+		if operand, op := splitPostfixExpr(node); operand != nil && isIdent(op, src, "hide") {
+			return isCustomConfigExpr(operand, src)
+		}
 	case "call_expression":
 		fn := node.ChildByFieldName("function")
 		if hasPathSuffix(fn, src, "config") || hasPathSuffix(fn, src, "Configuration", "of") {

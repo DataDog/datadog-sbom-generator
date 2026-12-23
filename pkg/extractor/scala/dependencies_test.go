@@ -45,10 +45,9 @@ func parseTestBuildWithProps(t *testing.T, sbtVersion string, projectFiles, sbtF
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
 		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
 	}
-	roots, err := scala.DiscoverBuildRoots(dir)
+	root, err := scala.CollectBuildRoot(dir)
 	require.NoError(t, err)
-	require.Len(t, roots, 1)
-	build, err := scala.ParseBuildRoot(roots[0])
+	build, err := scala.ParseBuildRoot(root)
 	require.NoError(t, err)
 	t.Cleanup(build.Close)
 
@@ -691,6 +690,98 @@ libraryDependencies ++= Seq(
 		hiddenCfg, ok := findPkg(pkgs, "com.example:hidden-cfg", false)
 		require.True(t, ok)
 		assert.Equal(t, []string{"compile-only"}, hiddenCfg.DepGroups)
+	})
+
+	t.Run("sbt 2 bare root settings propagate to non-root subprojects on different Scala versions", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "2.0.0-M3", nil, map[string]string{
+			"build.sbt": `
+autoScalaLibrary := false
+scalaVersion := "3.3.3"
+libraryDependencies += "org.typelevel" %% "cats-core" % "2.12.0"
+
+lazy val legacy = (project in file("legacy")).settings(
+  scalaVersion := "2.13.14"
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		cats3, ok := findPkg(pkgs, "org.typelevel:cats-core_3", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.12.0", cats3.Version)
+
+		cats213, ok := findPkg(pkgs, "org.typelevel:cats-core_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.12.0", cats213.Version)
+	})
+
+	t.Run("intransitive duplicate does not erase exclusions from transitive occurrence in either order", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+
+lazy val modA = (project in file("mod-a")).settings(
+  libraryDependencies ++= Seq(
+    ("com.example" % "trans-first" % "1.0.0").exclude("org.slf4j", "slf4j-log4j12"),
+    ("com.example" % "intrans-first" % "1.0.0").intransitive()
+  )
+)
+
+lazy val modB = (project in file("mod-b")).settings(
+  libraryDependencies ++= Seq(
+    ("com.example" % "trans-first" % "1.0.0").intransitive(),
+    ("com.example" % "intrans-first" % "1.0.0").exclude("org.slf4j", "slf4j-log4j12")
+  )
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		transFirst, ok := findPkg(pkgs, "com.example:trans-first", false)
+		require.True(t, ok)
+		assert.True(t, transFirst.RequiresTransitiveEnrichment)
+		assert.Equal(t, []string{"org.slf4j:slf4j-log4j12"}, transFirst.Exclusions)
+
+		intransFirst, ok := findPkg(pkgs, "com.example:intrans-first", false)
+		require.True(t, ok)
+		assert.True(t, intransFirst.RequiresTransitiveEnrichment)
+		assert.Equal(t, []string{"org.slf4j:slf4j-log4j12"}, intransFirst.Exclusions)
+	})
+
+	t.Run("left-hand-side hidden custom configuration scopes libraryDependencies", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+autoScalaLibrary := false
+val Hidden = config("compile-only").hide
+val HiddenPostfix = (config("extra-test") extend Test hide)
+Hidden / libraryDependencies += "com.example" % "lhs-hidden" % "1.0.0"
+HiddenPostfix / libraryDependencies += "com.example" % "lhs-hidden-postfix" % "1.0.0"
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		lhsHidden, ok := findPkg(pkgs, "com.example:lhs-hidden", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"compile-only"}, lhsHidden.DepGroups)
+
+		lhsHiddenPostfix, ok := findPkg(pkgs, "com.example:lhs-hidden-postfix", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"test"}, lhsHiddenPostfix.DepGroups)
 	})
 
 	t.Run("Ivy dynamic ranges route to VersionRange with empty Version", func(t *testing.T) {

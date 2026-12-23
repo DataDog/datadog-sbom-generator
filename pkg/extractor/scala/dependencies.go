@@ -143,7 +143,7 @@ func (d *depExtractor) extractAll() []extractor.PackageDetails {
 			if sp.Dir == "." {
 				hasRootSubproject = true
 			}
-			all = append(all, d.extractForProject(sp.ID, sp.Dir == ".", sp)...)
+			all = append(all, d.extractForProject(sp.ID, sp.Dir == "." || d.isSbt2, sp)...)
 		}
 		if !hasRootSubproject && len(d.idx.RootSettings()) > 0 {
 			all = append(all, d.extractForProject("", false, nil)...)
@@ -221,7 +221,7 @@ func (d *depExtractor) extractForProject(projectID string, includeRoot bool, sp 
 	var sharedPrefix []ExprRef
 	sharedPrefix = append(sharedPrefix, d.idx.GlobalSettings()...)
 	sharedPrefix = append(sharedPrefix, d.idx.ThisBuildSettings()...)
-	if projectID == "" || includeRoot {
+	if projectID == "" || includeRoot || d.isSbt2 {
 		sharedPrefix = append(sharedPrefix, d.idx.RootSettings()...)
 	}
 
@@ -1326,11 +1326,18 @@ func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails
 		if idx, exists := byKey[key]; exists {
 			if !dep.isConstraint {
 				out[idx].DepGroups = mergeDepGroups(out[idx].DepGroups, dep.depGroups)
-				if !dep.intransitive {
+				switch {
+				case !dep.intransitive && !out[idx].RequiresTransitiveEnrichment:
 					out[idx].RequiresTransitiveEnrichment = true
+					out[idx].Exclusions = append([]string(nil), dep.exclusions...)
+				case !dep.intransitive:
+					out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
+				case !out[idx].RequiresTransitiveEnrichment:
+					out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
 				}
+			} else {
+				out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
 			}
-			out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
 
 			continue
 		}
