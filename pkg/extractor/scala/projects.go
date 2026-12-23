@@ -151,6 +151,8 @@ func (p *ProjectIndex) ScalaVersion(project string) (string, bool) {
 		if s.scalaVersionFromCross {
 			var cross []string
 			switch s.scalaVersionCrossScope {
+			case "Root":
+				cross = crossScalaVersionsFrom([]*versionScope{&p.rootScope, &p.thisBuild, &p.globalScope})
 			case "ThisBuild":
 				cross = crossScalaVersionsFrom([]*versionScope{&p.thisBuild, &p.globalScope})
 			case "Global":
@@ -531,6 +533,16 @@ func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope) {
 			if v, resolved := p.eval.EvalString(ref.File, ref.Scope, rhs); resolved && v != "" {
 				target.scalaVersion = v
 			} else if crossScope, ok := isCrossScalaVersionsHead(rhs, ref.File.Source); ok {
+				if crossScope == "" {
+					switch target {
+					case &p.thisBuild:
+						crossScope = "ThisBuild"
+					case &p.globalScope:
+						crossScope = "Global"
+					case &p.rootScope:
+						crossScope = "Root"
+					}
+				}
 				target.scalaVersion = ""
 				target.scalaVersionFromCross = true
 				target.scalaVersionCrossScope = crossScope

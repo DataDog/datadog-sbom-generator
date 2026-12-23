@@ -332,6 +332,9 @@ ThisBuild / crossScalaVersions := Seq("2.13.14", "3.3.3")
 ThisBuild / scalaVersion := crossScalaVersions.value.head
 
 lazy val inherited = project
+lazy val crossOnlyOverride = (project in file("cross-only")).settings(
+  crossScalaVersions := Seq("3.3.3", "2.13.14")
+)
 lazy val overrideCross = (project in file("override-cross")).settings(
   crossScalaVersions := Seq("3.3.3", "2.13.14"),
   scalaVersion := crossScalaVersions.value.head
@@ -352,6 +355,11 @@ lazy val fromValHead = (project in file("from-val")).settings(
 		require.True(t, ok)
 		assert.Equal(t, "2.13.14", v)
 
+		// Bare ThisBuild / scalaVersion := crossScalaVersions.value.head resolves against ThisBuild, not subproject cross overrides.
+		v, ok = idx.ScalaVersion("crossOnlyOverride")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+
 		v, ok = idx.ScalaVersion("overrideCross")
 		require.True(t, ok)
 		assert.Equal(t, "3.3.3", v)
@@ -361,6 +369,42 @@ lazy val fromValHead = (project in file("from-val")).settings(
 		assert.Equal(t, "2.13.14", v)
 
 		v, ok = idx.ScalaVersion("fromValHead")
+		require.True(t, ok)
+		assert.Equal(t, "2.12.20", v)
+	})
+
+	t.Run("inThisBuild and Global crossScalaVersions.value.head resolve against declaring scope", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+inThisBuild(List(
+  crossScalaVersions := Seq("2.13.14", "3.3.3"),
+  scalaVersion := crossScalaVersions.value.head
+))
+lazy val app = (project in file("app")).settings(
+  crossScalaVersions := Seq("3.3.3", "2.13.14")
+)
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		v, ok := idx.ScalaVersion("app")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+		assert.Equal(t, []string{"3.3.3", "2.13.14"}, idx.CrossScalaVersions("app"))
+
+		globalBuild := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+Global / crossScalaVersions := Seq("2.12.20", "2.13.14")
+Global / scalaVersion := crossScalaVersions.value.head
+ThisBuild / crossScalaVersions := Seq("3.3.3")
+lazy val svc = project
+`,
+		})
+
+		globalIdx := scala.NewProjectIndex(globalBuild, scala.NewEvaluator(scala.NewSymbolTable(globalBuild)))
+		v, ok = globalIdx.ScalaVersion("svc")
 		require.True(t, ok)
 		assert.Equal(t, "2.12.20", v)
 	})
