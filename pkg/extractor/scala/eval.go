@@ -216,7 +216,7 @@ func (e *Evaluator) evalScalaVersionKey(node *treesitter.Node, src []byte) (stri
 	case "scalaVersion":
 		return e.scalaVersion, true
 	case "scalaBinaryVersion":
-		return evalScalaBinaryVersion(e.scalaVersion), true
+		return scalaBinaryVersion(e.scalaVersion), true
 	default:
 		return "", false
 	}
@@ -824,39 +824,4 @@ func decodeScalaEscapes(s string) string {
 	}
 
 	return b.String()
-}
-
-// evalScalaBinaryVersion computes the Scala binary version for scalaBinaryVersion.value.
-// Full cross-versioning rules live in cross_version.go.
-func evalScalaBinaryVersion(version string) string {
-	if version == "" {
-		return ""
-	}
-	base, suffix, hasDash := strings.Cut(version, "-")
-	parts := strings.Split(base, ".")
-	if len(parts) < 2 {
-		return version
-	}
-	major, errMaj := strconv.Atoi(parts[0])
-	minor, errMin := strconv.Atoi(parts[1])
-	if errMaj != nil || errMin != nil {
-		return version
-	}
-	if major >= 3 {
-		if hasDash && major == 3 && minor == 0 && (len(parts) >= 3 && parts[2] == "0") &&
-			(strings.HasPrefix(suffix, "M") || strings.HasPrefix(suffix, "RC")) {
-			return version
-		}
-
-		return strconv.Itoa(major)
-	}
-	if major == 2 && minor >= 10 {
-		if hasDash && len(parts) >= 3 && parts[2] == "0" && !strings.HasPrefix(suffix, "bin-") {
-			return version
-		}
-
-		return "2." + strconv.Itoa(minor)
-	}
-
-	return version
 }
