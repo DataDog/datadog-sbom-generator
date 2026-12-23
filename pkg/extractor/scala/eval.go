@@ -325,7 +325,7 @@ func (e *Evaluator) evalExprSeq(file *ParsedFile, scope string, node *treesitter
 func unwrapExpr(node *treesitter.Node) *treesitter.Node {
 	for node != nil {
 		switch node.Kind() {
-		case "parenthesized_expression", "block":
+		case "parenthesized_expression", "block", "indented_block":
 			children := collectCallArgs(node)
 			if len(children) != 1 {
 				return node

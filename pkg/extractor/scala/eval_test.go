@@ -68,6 +68,8 @@ val envDefaultCommented = sys.env.getOrElse(
 val propsDefault = scala.sys.props.getOrElse("scala.ver", "3.3.3")
 val unwrapVal = (Versions.scala213: String).value
 val blockVal = { Versions.scala213 }
+val indentedVal =
+  "2.13.14"
 val memberNamedValue = Versions.value
 val dag = s"${Versions.major}-${Versions.major}"
 `
@@ -88,6 +90,7 @@ val dag = s"${Versions.major}-${Versions.major}"
 		{"propsDefault", "3.3.3"},
 		{"unwrapVal", "2.13.14"},
 		{"blockVal", "2.13.14"},
+		{"indentedVal", "2.13.14"},
 		{"memberNamedValue", "literal-value-member"},
 		{"dag", "2-2"},
 	}
@@ -225,9 +228,12 @@ val badInterp = s"$doesNotExist"
 val rawInterp = raw"2.13.14"
 val mapExpr = Map("k" -> "v")("k")
 val multiBlock = { val tmp = "1"; tmp }
+val multiIndented =
+  val tmp = "1"
+  tmp
 val badSeq = Seq("2.13.14", doesNotExist)
 `
-		for _, name := range []string{"ifExpr", "matchExpr", "unknownRef", "badInterp", "rawInterp", "mapExpr", "multiBlock"} {
+		for _, name := range []string{"ifExpr", "matchExpr", "unknownRef", "badInterp", "rawInterp", "mapExpr", "multiBlock", "multiIndented"} {
 			got, ok := evalValString(t, sbt, name)
 			assert.False(t, ok, "expected %s to be unresolved", name)
 			assert.Empty(t, got)

@@ -31,6 +31,7 @@ type versionScope struct {
 // ProjectIndex holds discovered sbt subprojects and scoped scalaVersion / crossScalaVersions values.
 type ProjectIndex struct {
 	eval        *Evaluator
+	isSbt2      bool
 	subprojects []Subproject
 	byID        map[string]int
 	byValName   map[string]int
@@ -51,6 +52,7 @@ func NewProjectIndex(build *ParsedBuild, eval *Evaluator) *ProjectIndex {
 	if build == nil || eval == nil {
 		return idx
 	}
+	idx.isSbt2 = build.Root.BuildProperties.IsSbt2()
 
 	for _, pf := range build.ProjectFiles {
 		idx.discoverInBlock(pf, pf.RootNode(), "")
@@ -101,7 +103,7 @@ func (p *ProjectIndex) Subproject(name string) (Subproject, bool) {
 }
 
 // CrossScalaVersions resolves crossScalaVersions for project using sbt precedence:
-// subproject -> (root if Dir == "." or project == "") -> ThisBuild -> Global.
+// subproject -> (root if Dir == ".", project == "", or sbt 2.x) -> ThisBuild -> Global.
 // Append operators (+=/++=) preserve delegated values from broader scopes until a scope sets :=.
 func (p *ProjectIndex) CrossScalaVersions(project string) []string {
 	if p == nil {
@@ -140,7 +142,7 @@ func crossScalaVersionsFrom(chain []*versionScope) []string {
 }
 
 // ScalaVersion resolves scalaVersion for project using sbt precedence:
-// subproject -> (root if Dir == "." or project == "") -> ThisBuild -> Global,
+// subproject -> (root if Dir == ".", project == "", or sbt 2.x) -> ThisBuild -> Global,
 // falling back to the first entry of CrossScalaVersions when scalaVersion is omitted.
 func (p *ProjectIndex) ScalaVersion(project string) (string, bool) {
 	if p == nil {
@@ -255,7 +257,7 @@ func (p *ProjectIndex) scopeChain(project string) []*versionScope {
 		return []*versionScope{&p.thisBuild, &p.globalScope}
 	}
 	chain := []*versionScope{p.projScopes[sp.ID]}
-	if sp.Dir == "." {
+	if sp.Dir == "." || p.isSbt2 {
 		chain = append(chain, &p.rootScope)
 	}
 

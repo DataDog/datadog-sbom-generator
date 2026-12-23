@@ -507,6 +507,67 @@ lazy val sub = (project.settings(name := "sub") in file("modules/sub"))
 		assert.Equal(t, "2.12.20", v)
 	})
 
+	t.Run("next-line indented RHS for val, shared settings, and subproject", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+val scala213 =
+  "2.13.14"
+
+val commonSettings =
+  Seq(
+    scalaVersion := scala213,
+    crossScalaVersions := Seq("2.12.20", scala213)
+  )
+
+lazy val root =
+  (project in file("."))
+    .settings(commonSettings)
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		root, ok := idx.Subproject("root")
+		require.True(t, ok)
+		assert.Equal(t, ".", root.Dir)
+
+		v, ok := idx.ScalaVersion("root")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+		assert.Equal(t, []string{"2.12.20", "2.13.14"}, idx.CrossScalaVersions("root"))
+	})
+
+	t.Run("sbt 2 bare top-level settings reach non-root subprojects while sbt 1 does not", func(t *testing.T) {
+		t.Parallel()
+
+		sbtSrc := `
+ThisBuild / scalaVersion := "2.12.20"
+scalaVersion := "3.3.3"
+crossScalaVersions := Seq("3.3.3", "2.13.14")
+
+lazy val core = project in file("core")
+`
+
+		sbt2Build := parseTestBuild(t, nil, map[string]string{"build.sbt": sbtSrc})
+		sbt2Build.Root.BuildProperties = scala.ParseBuildProperties([]byte("sbt.version=2.0.0-M3\n"))
+		sbt2Idx := scala.NewProjectIndex(sbt2Build, scala.NewEvaluator(scala.NewSymbolTable(sbt2Build)))
+
+		v, ok := sbt2Idx.ScalaVersion("core")
+		require.True(t, ok)
+		assert.Equal(t, "3.3.3", v)
+		assert.Equal(t, []string{"3.3.3", "2.13.14"}, sbt2Idx.CrossScalaVersions("core"))
+
+		sbt1Build := parseTestBuild(t, nil, map[string]string{"build.sbt": sbtSrc})
+		sbt1Build.Root.BuildProperties = scala.ParseBuildProperties([]byte("sbt.version=1.10.7\n"))
+		sbt1Idx := scala.NewProjectIndex(sbt1Build, scala.NewEvaluator(scala.NewSymbolTable(sbt1Build)))
+
+		v, ok = sbt1Idx.ScalaVersion("core")
+		require.True(t, ok)
+		assert.Equal(t, "2.12.20", v)
+		assert.Nil(t, sbt1Idx.CrossScalaVersions("core"))
+	})
+
 	t.Run("missing or fully dynamic versions degrade cleanly", func(t *testing.T) {
 		t.Parallel()
 
