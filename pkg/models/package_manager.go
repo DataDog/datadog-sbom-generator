@@ -23,6 +23,7 @@ const (
 	Pub           PackageManager = "Pub"
 	Renv          PackageManager = "Renv"
 	Requirements  PackageManager = "Requirements"
+	Sbt           PackageManager = "Sbt"
 	SwiftPM       PackageManager = "SwiftPM"
 	Unknown       PackageManager = "Unknown"
 	Uv            PackageManager = "uv"
@@ -53,6 +54,7 @@ var PackageManagerToLanguage = map[PackageManager]Language{
 	Renv:          R,
 	SwiftPM:       Swift,
 	GitHubActions: YAML,
+	Sbt:           Scala,
 }
 
 // PackageManagerToEcosystem maps a PackageManager to the OSV ecosystem its extractor always
@@ -62,6 +64,7 @@ var PackageManagerToEcosystem = map[PackageManager]Ecosystem{
 	Bazel:         EcosystemMaven,
 	Maven:         EcosystemMaven,
 	Gradle:        EcosystemMaven,
+	Sbt:           EcosystemMaven,
 	NPM:           EcosystemNPM,
 	Yarn:          EcosystemNPM,
 	Pnpm:          EcosystemNPM,

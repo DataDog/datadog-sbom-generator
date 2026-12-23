@@ -31,6 +31,7 @@ func TestPackageManagerToLanguage(t *testing.T) {
 		Pub:           Dart,
 		Renv:          R,
 		GitHubActions: YAML,
+		Sbt:           Scala,
 	}
 
 	for pm, expectedLang := range expectedMappings {
@@ -40,6 +41,47 @@ func TestPackageManagerToLanguage(t *testing.T) {
 			actualLang, exists := PackageManagerToLanguage[pm]
 			assert.True(t, exists, "PackageManager %s should exist in the mapping", pm)
 			assert.Equal(t, expectedLang, actualLang, "Expected language for %s does not match", pm)
+		})
+	}
+}
+
+func TestPackageManagerToEcosystem(t *testing.T) {
+	t.Parallel()
+
+	expectedMappings := map[PackageManager]Ecosystem{
+		Bazel:         EcosystemMaven,
+		Maven:         EcosystemMaven,
+		Gradle:        EcosystemMaven,
+		Sbt:           EcosystemMaven,
+		NPM:           EcosystemNPM,
+		Yarn:          EcosystemNPM,
+		Pnpm:          EcosystemNPM,
+		Bun:           EcosystemNPM,
+		Requirements:  EcosystemPyPI,
+		Pipfile:       EcosystemPyPI,
+		Pdm:           EcosystemPyPI,
+		Poetry:        EcosystemPyPI,
+		Uv:            EcosystemPyPI,
+		NuGet:         EcosystemNuGet,
+		Bundler:       EcosystemRubyGems,
+		Golang:        EcosystemGo,
+		Composer:      EcosystemPackagist,
+		Crates:        EcosystemCratesIO,
+		GitHubActions: EcosystemGitHubActions,
+		Conan:         EcosystemConanCenter,
+		Hex:           EcosystemHex,
+		Pub:           EcosystemPub,
+		Renv:          EcosystemCRAN,
+		SwiftPM:       EcosystemSwiftURL,
+	}
+
+	for pm, expectedEco := range expectedMappings {
+		t.Run(string(pm), func(t *testing.T) {
+			t.Parallel()
+
+			actualEco, exists := PackageManagerToEcosystem[pm]
+			assert.True(t, exists, "PackageManager %s should exist in the mapping", pm)
+			assert.Equal(t, expectedEco, actualEco, "Expected ecosystem for %s does not match", pm)
 		})
 	}
 }
@@ -68,6 +110,7 @@ func TestFilePaths(t *testing.T) {
 		"HexFilePath":               "mix.lock",
 		"PubFilePath":               "pubspec.lock",
 		"RenvFilePath":              "renv.lock",
+		"SbtBuildFilePath":          "build.sbt",
 		"ApkFilePath":               "/lib/apk/db/installed",
 		"DpkgFilePath":              "/var/lib/dpkg/status",
 	}
@@ -93,6 +136,7 @@ func TestFilePaths(t *testing.T) {
 		"HexFilePath":               HexFilePath,
 		"PubFilePath":               PubFilePath,
 		"RenvFilePath":              RenvFilePath,
+		"SbtBuildFilePath":          SbtBuildFilePath,
 		"ApkFilePath":               ApkFilePath,
 		"DpkgFilePath":              DpkgFilePath,
 	}

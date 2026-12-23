@@ -20,4 +20,5 @@ const (
 	Rust       Language = "Rust"
 	Swift      Language = "Swift"
 	YAML       Language = "YAML"
+	Scala      Language = "Scala"
 )

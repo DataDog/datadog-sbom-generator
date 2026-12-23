@@ -41,6 +41,7 @@ const (
 	PubFilePath                   ParsedFilePath = "pubspec.lock"
 	RenvFilePath                  ParsedFilePath = "renv.lock"
 	RequirementsFilePath          ParsedFilePath = "requirements.txt"
+	SbtBuildFilePath              ParsedFilePath = "build.sbt"
 	UvFilePath                    ParsedFilePath = "uv.lock"
 	SwiftFilePath                 ParsedFilePath = "Package.resolved"
 	YarnFilePath                  ParsedFilePath = "yarn.lock"
