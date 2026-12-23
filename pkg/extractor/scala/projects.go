@@ -17,8 +17,10 @@ type Subproject struct {
 }
 
 type versionScope struct {
-	scalaVersion    string
-	hasScalaVersion bool
+	scalaVersion           string
+	hasScalaVersion        bool
+	scalaVersionFromCross  bool
+	scalaVersionCrossScope string
 
 	crossVersions   []string
 	crossReplaced   bool
@@ -30,7 +32,8 @@ type versionScope struct {
 type ProjectIndex struct {
 	eval        *Evaluator
 	subprojects []Subproject
-	byKey       map[string]int
+	byID        map[string]int
+	byValName   map[string]int
 	projScopes  map[string]*versionScope
 	rootScope   versionScope
 	thisBuild   versionScope
@@ -41,7 +44,8 @@ type ProjectIndex struct {
 func NewProjectIndex(build *ParsedBuild, eval *Evaluator) *ProjectIndex {
 	idx := &ProjectIndex{
 		eval:       eval,
-		byKey:      make(map[string]int),
+		byID:       make(map[string]int),
+		byValName:  make(map[string]int),
 		projScopes: make(map[string]*versionScope),
 	}
 	if build == nil || eval == nil {
@@ -79,17 +83,19 @@ func (p *ProjectIndex) Subprojects() []Subproject {
 	return append([]Subproject(nil), p.subprojects...)
 }
 
-// Subproject looks up a discovered subproject by ID or val name.
+// Subproject looks up a discovered subproject by ID (preferred) or val name.
 func (p *ProjectIndex) Subproject(name string) (Subproject, bool) {
 	if p == nil || name == "" {
 		return Subproject{}, false
 	}
-	i, ok := p.byKey[name]
-	if !ok {
-		return Subproject{}, false
+	if i, ok := p.byID[name]; ok {
+		return p.subprojects[i], true
+	}
+	if i, ok := p.byValName[name]; ok {
+		return p.subprojects[i], true
 	}
 
-	return p.subprojects[i], true
+	return Subproject{}, false
 }
 
 // CrossScalaVersions resolves crossScalaVersions for project using sbt precedence:
@@ -99,7 +105,11 @@ func (p *ProjectIndex) CrossScalaVersions(project string) []string {
 	if p == nil {
 		return nil
 	}
-	chain := p.scopeChain(project)
+
+	return crossScalaVersionsFrom(p.scopeChain(project))
+}
+
+func crossScalaVersionsFrom(chain []*versionScope) []string {
 	layers := make([][]string, 0, len(chain))
 	for _, s := range chain {
 		if s == nil || (!s.crossReplaced && !s.crossAppended) {
@@ -137,6 +147,22 @@ func (p *ProjectIndex) ScalaVersion(project string) (string, bool) {
 	for _, s := range p.scopeChain(project) {
 		if s == nil || !s.hasScalaVersion {
 			continue
+		}
+		if s.scalaVersionFromCross {
+			var cross []string
+			switch s.scalaVersionCrossScope {
+			case "ThisBuild":
+				cross = crossScalaVersionsFrom([]*versionScope{&p.thisBuild, &p.globalScope})
+			case "Global":
+				cross = crossScalaVersionsFrom([]*versionScope{&p.globalScope})
+			default:
+				cross = p.CrossScalaVersions(project)
+			}
+			if len(cross) > 0 && cross[0] != "" {
+				return cross[0], true
+			}
+
+			return "", false
 		}
 		if s.scalaVersion == "" {
 			return "", false
@@ -206,7 +232,7 @@ func (p *ProjectIndex) expandSettings(expr ExprRef, depth int, visiting map[*Bin
 		}
 	case "infix_expression":
 		if op := node.ChildByFieldName("operator"); op != nil {
-			if t := op.Utf8Text(expr.File.Source); t == "++" || t == ":+" || t == "+:" {
+			if t := op.Utf8Text(expr.File.Source); t == "++" || t == ":+" || t == "+:" || t == "::" {
 				l := p.expandSettings(ExprRef{Node: node.ChildByFieldName("left"), File: expr.File, Scope: expr.Scope}, depth+1, visiting)
 				r := p.expandSettings(ExprRef{Node: node.ChildByFieldName("right"), File: expr.File, Scope: expr.Scope}, depth+1, visiting)
 
@@ -238,7 +264,7 @@ func (p *ProjectIndex) discoverInBlock(pf *ParsedFile, block *treesitter.Node, s
 	if pf == nil || block == nil {
 		return
 	}
-	curPkg := ""
+	curScope := scope
 	for i := range block.NamedChildCount() {
 		child := block.NamedChild(i)
 		if child == nil {
@@ -248,25 +274,21 @@ func (p *ProjectIndex) discoverInBlock(pf *ParsedFile, block *treesitter.Node, s
 		case "package_clause":
 			name := extractQualifiedName(child.ChildByFieldName("name"), pf.Source)
 			if body := child.ChildByFieldName("body"); body != nil {
-				p.discoverInBlock(pf, body, joinFQN(scope, name))
-			} else if name != "" && scope == "" {
-				curPkg = joinFQN(curPkg, name)
+				p.discoverInBlock(pf, body, joinFQN(curScope, name))
+			} else if name != "" {
+				curScope = joinFQN(curScope, name)
 			}
 		case "object_definition", "package_object":
 			if nameNode, body := child.ChildByFieldName("name"), child.ChildByFieldName("body"); nameNode != nil && body != nil {
-				baseScope := scope
-				if baseScope == "" {
-					baseScope = curPkg
-				}
-				p.discoverInBlock(pf, body, joinFQN(baseScope, stripBackticks(nameNode.Utf8Text(pf.Source))))
+				p.discoverInBlock(pf, body, joinFQN(curScope, stripBackticks(nameNode.Utf8Text(pf.Source))))
 			}
 		case "val_definition":
-			if sp, ok := p.parseSubprojectVal(pf, scope, child); ok {
+			if sp, ok := p.parseSubprojectVal(pf, curScope, child); ok {
 				idx := len(p.subprojects)
 				p.subprojects = append(p.subprojects, sp)
-				p.byKey[sp.ID] = idx
+				p.byID[sp.ID] = idx
 				if sp.ValName != "" {
-					p.byKey[sp.ValName] = idx
+					p.byValName[sp.ValName] = idx
 				}
 			}
 		}
@@ -289,7 +311,7 @@ func (p *ProjectIndex) parseSubprojectVal(pf *ParsedFile, scope string, node *tr
 	}
 
 	base, steps := unwindProjectChain(valNode, pf.Source)
-	id, dir, ok := p.parseProjectBase(pf, scope, valName, base, steps)
+	id, dir, ok := p.parseProjectBase(pf, scope, valName, base)
 	if !ok {
 		return Subproject{}, false
 	}
@@ -356,18 +378,14 @@ func unwindProjectChain(node *treesitter.Node, src []byte) (*treesitter.Node, []
 	return cur, steps
 }
 
-func (p *ProjectIndex) parseProjectBase(pf *ParsedFile, scope string, valName string, base *treesitter.Node, steps []chainStep) (string, string, bool) {
+func (p *ProjectIndex) parseProjectBase(pf *ParsedFile, scope string, valName string, base *treesitter.Node) (string, string, bool) {
 	if base == nil {
 		return "", "", false
 	}
 	switch base.Kind() {
 	case "identifier":
 		if isIdent(base, pf.Source, "project") {
-			for _, s := range steps {
-				if s.method == "settings" {
-					return valName, path.Clean(strings.ReplaceAll(valName, "\\", "/")), true
-				}
-			}
+			return valName, path.Clean(strings.ReplaceAll(valName, "\\", "/")), true
 		}
 	case "infix_expression":
 		if isIdent(base.ChildByFieldName("operator"), pf.Source, "in") && isIdent(unwrapExpr(base.ChildByFieldName("left")), pf.Source, "project") {
@@ -508,8 +526,14 @@ func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope) {
 	case "scalaVersion":
 		if op == ":=" {
 			target.hasScalaVersion = true
+			target.scalaVersionFromCross = false
+			target.scalaVersionCrossScope = ""
 			if v, resolved := p.eval.EvalString(ref.File, ref.Scope, rhs); resolved && v != "" {
 				target.scalaVersion = v
+			} else if crossScope, ok := isCrossScalaVersionsHead(rhs, ref.File.Source); ok {
+				target.scalaVersion = ""
+				target.scalaVersionFromCross = true
+				target.scalaVersionCrossScope = crossScope
 			} else {
 				target.scalaVersion = ""
 			}
@@ -548,6 +572,20 @@ func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope) {
 			}
 		}
 	}
+}
+
+func isCrossScalaVersionsHead(node *treesitter.Node, src []byte) (string, bool) {
+	node = unwrapExpr(node)
+	if node == nil || node.Kind() != "field_expression" || !isIdent(node.ChildByFieldName("field"), src, "head") {
+		return "", false
+	}
+	valNode := unwrapExpr(node.ChildByFieldName("value"))
+	if valNode == nil || valNode.Kind() != "field_expression" || !isIdent(valNode.ChildByFieldName("field"), src, "value") {
+		return "", false
+	}
+	key, explicitScope, ok := parseSettingKey(valNode.ChildByFieldName("value"), src)
+
+	return explicitScope, ok && key == "crossScalaVersions"
 }
 
 func parseSettingKey(node *treesitter.Node, src []byte) (string, string, bool) {

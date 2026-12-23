@@ -123,11 +123,10 @@ func closeParsedFiles(files []*ParsedFile) {
 func shouldSkipBuildFile(rootDir string, path string) bool {
 	cleanPath := filepath.Clean(path)
 	if rootDir != "" {
-		if rel, err := filepath.Rel(filepath.Clean(rootDir), cleanPath); err == nil && !strings.HasPrefix(rel, "..") {
+		if rel, err := filepath.Rel(filepath.Clean(rootDir), cleanPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			s := filepath.ToSlash(rel)
-			if s == "project/plugins.sbt" || s == "project/project" || strings.HasPrefix(s, "project/project/") {
-				return true
-			}
+
+			return s == "project/plugins.sbt" || s == "project/project" || strings.HasPrefix(s, "project/project/")
 		}
 	}
 	parts := strings.Split(filepath.ToSlash(cleanPath), "/")

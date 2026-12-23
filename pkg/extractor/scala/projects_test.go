@@ -46,6 +46,8 @@ lazy val web = Project(id = "web-ui", base = file("./web/"))
   .settings(cycleA)
 
 lazy val cli = project.settings(scalaVersion := "3.3.3")
+lazy val bare = project
+lazy val chained = project.dependsOn(util)
 `,
 	})
 
@@ -53,7 +55,7 @@ lazy val cli = project.settings(scalaVersion := "3.3.3")
 	eval := scala.NewEvaluator(st)
 	idx := scala.NewProjectIndex(build, eval)
 
-	require.Len(t, idx.Subprojects(), 6)
+	require.Len(t, idx.Subprojects(), 8)
 
 	root, ok := idx.Subproject("root")
 	require.True(t, ok)
@@ -90,13 +92,74 @@ lazy val cli = project.settings(scalaVersion := "3.3.3")
 	_, ok = idx.ScalaVersion("web-ui")
 	assert.False(t, ok)
 
-	// Bare project.settings(...).
+	// Bare project.settings(...), bare project, and non-settings chains.
 	cli, ok := idx.Subproject("cli")
 	require.True(t, ok)
 	assert.Equal(t, "cli", cli.Dir)
 	v, ok = idx.ScalaVersion("cli")
 	require.True(t, ok)
 	assert.Equal(t, "3.3.3", v)
+
+	bare, ok := idx.Subproject("bare")
+	require.True(t, ok)
+	assert.Equal(t, "bare", bare.Dir)
+
+	chained, ok := idx.Subproject("chained")
+	require.True(t, ok)
+	assert.Equal(t, "chained", chained.Dir)
+}
+
+func TestProjectIndex_LookupPrecedenceAndNestedPackages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("explicit project ID takes precedence over colliding val name", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+lazy val a = Project("b", file("dir-a"))
+lazy val b = Project("c", file("dir-b"))
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		sp, ok := idx.Subproject("b")
+		require.True(t, ok)
+		assert.Equal(t, "b", sp.ID)
+		assert.Equal(t, "dir-a", sp.Dir)
+
+		byVal, ok := idx.Subproject("a")
+		require.True(t, ok)
+		assert.Equal(t, "b", byVal.ID)
+
+		other, ok := idx.Subproject("c")
+		require.True(t, ok)
+		assert.Equal(t, "dir-b", other.Dir)
+	})
+
+	t.Run("nested braced package preserves outer package prefix for scoped lookup", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, map[string]string{
+			"Nested.scala": `
+package a
+
+package b {
+  object X {
+    val ver = "2.13.14"
+    lazy val nestedApp = (project in file("nested")).settings(
+      scalaVersion := ver
+    )
+  }
+}
+`,
+		}, map[string]string{"build.sbt": ""})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		v, ok := idx.ScalaVersion("nestedApp")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+	})
 }
 
 func TestProjectIndex_ScopePrecedence(t *testing.T) {
@@ -254,6 +317,52 @@ lazy val shadowedCrossDelegated = (project in file("shadow-cross-delegated")).se
 		for _, name := range []string{"shadowedCrossReplace", "shadowedCrossAppend", "shadowedCrossDelegated"} {
 			assert.Nil(t, idx.CrossScalaVersions(name), "expected %s crossScalaVersions to be unresolved", name)
 		}
+	})
+
+	t.Run("scalaVersion from crossScalaVersions.value.head and list .head", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+val scala212 = "2.12.20"
+val scala213 = "2.13.14"
+val supported = scala212 :: scala213 :: Nil
+
+ThisBuild / crossScalaVersions := Seq("2.13.14", "3.3.3")
+ThisBuild / scalaVersion := crossScalaVersions.value.head
+
+lazy val inherited = project
+lazy val overrideCross = (project in file("override-cross")).settings(
+  crossScalaVersions := Seq("3.3.3", "2.13.14"),
+  scalaVersion := crossScalaVersions.value.head
+)
+lazy val fromThisBuildCross = (project in file("from-tb")).settings(
+  crossScalaVersions := Seq("3.3.3"),
+  scalaVersion := (ThisBuild / crossScalaVersions).value.head
+)
+lazy val fromValHead = (project in file("from-val")).settings(
+  scalaVersion := supported.head
+)
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+
+		v, ok := idx.ScalaVersion("inherited")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+
+		v, ok = idx.ScalaVersion("overrideCross")
+		require.True(t, ok)
+		assert.Equal(t, "3.3.3", v)
+
+		v, ok = idx.ScalaVersion("fromThisBuildCross")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+
+		v, ok = idx.ScalaVersion("fromValHead")
+		require.True(t, ok)
+		assert.Equal(t, "2.12.20", v)
 	})
 
 	t.Run("missing or fully dynamic versions degrade cleanly", func(t *testing.T) {

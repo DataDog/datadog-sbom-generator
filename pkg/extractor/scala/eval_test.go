@@ -56,6 +56,8 @@ val quoted = "hello\nworld\t\u0041\\\""
 val triple = """verbatim\nline"""
 val interpExpr = s"${Versions.major}.${Versions.minor}-$$-done"
 val interpTriple = s"""${Versions.major}\n$$"""
+val interpTripleTab = s"""a\tb"""
+val seqHead = Seq("2.13.14", "3.3.3").head
 val concat = "2." + Versions.minor + "." + Versions.patch
 val envDefault = sys.env.getOrElse("SCALA_VER", Versions.scala213)
 val propsDefault = scala.sys.props.getOrElse("scala.ver", "3.3.3")
@@ -72,7 +74,9 @@ val dag = s"${Versions.major}-${Versions.major}"
 		{"quoted", "hello\nworld\tA\\\""},
 		{"triple", "verbatim\\nline"},
 		{"interpExpr", "2.13-$-done"},
-		{"interpTriple", "2\\n$"},
+		{"interpTriple", "2\n$"},
+		{"interpTripleTab", "a\tb"},
+		{"seqHead", "2.13.14"},
 		{"concat", "2.13.14"},
 		{"envDefault", "2.13.14"},
 		{"propsDefault", "3.3.3"},
@@ -126,6 +130,7 @@ val concatenated = Versions.base ++ Vector(Versions.v3)
 val varargScala2 = Seq(Versions.base: _*)
 val varargScala3 = List(Versions.base*)
 val unwrappedSeq = Versions.base.value
+val consList = Versions.v212 :: Versions.v213 :: Nil
 `
 
 	tests := []struct {
@@ -143,6 +148,7 @@ val unwrappedSeq = Versions.base.value
 		{"varargScala2", []string{"2.12.20", "2.13.14"}},
 		{"varargScala3", []string{"2.12.20", "2.13.14"}},
 		{"unwrappedSeq", []string{"2.12.20", "2.13.14"}},
+		{"consList", []string{"2.12.20", "2.13.14"}},
 	}
 
 	build := parseTestBuild(t, projectFiles, map[string]string{"build.sbt": sbtSrc})

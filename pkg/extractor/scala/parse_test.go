@@ -145,6 +145,38 @@ func TestParseBuildRoot(t *testing.T) {
 		assert.True(t, parsed.SbtFiles[0].RootNode().HasError())
 	})
 
+	t.Run("does not skip build root located under an enclosing project/project directory", func(t *testing.T) {
+		t.Parallel()
+
+		rootDir := filepath.Join(t.TempDir(), "project", "project", "repo")
+		writeFile := func(rel, content string) string {
+			full := filepath.Join(rootDir, filepath.FromSlash(rel))
+			require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+			require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+
+			return full
+		}
+
+		buildSbt := writeFile("build.sbt", `scalaVersion := "2.13.14"\n`)
+		depsScala := writeFile("project/Deps.scala", `object Deps { val v = "1.0" }\n`)
+		pluginsSbt := writeFile("project/plugins.sbt", `addSbtPlugin("a" % "b" % "1.0")\n`)
+		metaScala := writeFile("project/project/Meta.scala", `object Meta { val x = "skip" }\n`)
+
+		parsed, err := scala.ParseBuildRoot(scala.BuildRoot{
+			Dir:               rootDir,
+			TriggerFile:       buildSbt,
+			SbtFiles:          []string{buildSbt, pluginsSbt},
+			ProjectScalaFiles: []string{depsScala, metaScala},
+		})
+		require.NoError(t, err)
+		defer parsed.Close()
+
+		require.Len(t, parsed.SbtFiles, 1)
+		assert.Equal(t, buildSbt, parsed.SbtFiles[0].Path)
+		require.Len(t, parsed.ProjectFiles, 1)
+		assert.Equal(t, depsScala, parsed.ProjectFiles[0].Path)
+	})
+
 	t.Run("missing file returns error and cleans up earlier trees", func(t *testing.T) {
 		t.Parallel()
 

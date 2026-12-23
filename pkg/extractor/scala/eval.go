@@ -118,8 +118,17 @@ func (e *Evaluator) evalString(file *ParsedFile, scope string, node *treesitter.
 
 			return e.evalString(b.File, b.Scope, b.ValueNode, st)
 		}
-		if node.Kind() == "field_expression" && isIdent(node.ChildByFieldName("field"), file.Source, "value") {
-			return e.evalString(file, scope, node.ChildByFieldName("value"), st)
+		if node.Kind() == "field_expression" {
+			field := node.ChildByFieldName("field")
+			recv := node.ChildByFieldName("value")
+			if isIdent(field, file.Source, "value") {
+				return e.evalString(file, scope, recv, st)
+			}
+			if isIdent(field, file.Source, "head") {
+				if items, ok := e.evalExprSeq(file, scope, recv, st); ok && len(items) > 0 {
+					return e.evalString(items[0].File, items[0].Scope, items[0].Node, st)
+				}
+			}
 		}
 	}
 
@@ -144,10 +153,9 @@ func (e *Evaluator) evalInterpolatedString(file *ParsedFile, scope string, node 
 
 	raw := strNode.Utf8Text(file.Source)
 	var delimLen uint
-	triple := false
 	switch {
 	case strings.HasPrefix(raw, `"""`) && strings.HasSuffix(raw, `"""`) && len(raw) >= 6:
-		delimLen, triple = 3, true
+		delimLen = 3
 	case strings.HasPrefix(raw, `"`) && strings.HasSuffix(raw, `"`) && len(raw) >= 2:
 		delimLen = 1
 	default:
@@ -158,10 +166,7 @@ func (e *Evaluator) evalInterpolatedString(file *ParsedFile, scope string, node 
 	cursor := contentStart
 	var out strings.Builder
 	writeLiteral := func(seg string) {
-		if !triple {
-			seg = decodeScalaEscapes(seg)
-		}
-		out.WriteString(seg)
+		out.WriteString(decodeScalaEscapes(seg))
 	}
 
 	for i := range strNode.NamedChildCount() {
@@ -299,7 +304,7 @@ func (e *Evaluator) evalExprSeq(file *ParsedFile, scope string, node *treesitter
 			}
 
 			return append(append([]ExprRef(nil), l...), ExprRef{Node: right, File: file, Scope: scope}), true
-		case "+:":
+		case "+:", "::":
 			r, ok := e.evalExprSeq(file, scope, right, st)
 			if !ok || left == nil {
 				return nil, false
