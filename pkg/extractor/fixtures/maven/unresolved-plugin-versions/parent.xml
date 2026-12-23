@@ -10,6 +10,11 @@
           <artifactId>maven-surefire-plugin</artifactId>
           <version>3.5.2</version>
         </plugin>
+        <plugin>
+          <groupId>org.example${env.PLUGIN_SUFFIX}</groupId>
+          <artifactId>build-plugin</artifactId>
+          <version>1.0</version>
+        </plugin>
       </plugins>
     </pluginManagement>
     <plugins>

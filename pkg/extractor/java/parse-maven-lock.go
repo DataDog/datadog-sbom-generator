@@ -919,6 +919,10 @@ func mergeBuildPlugins(plugins []MavenLockBuildPlugin, lockfile MavenLockFile, c
 	byName := map[string]*mergedBuildPlugin{}
 	for _, plugin := range plugins {
 		coordinates := plugin.Plugin.resolveCoordinates(lockfile, context)
+		if coordinates.unresolvedName {
+			// The erased property would make the name match another plugin, so the declaration is left out.
+			continue
+		}
 		current, ok := byName[coordinates.name()]
 		if !ok {
 			current = &mergedBuildPlugin{}
@@ -938,7 +942,9 @@ func mergeBuildPlugins(plugins []MavenLockBuildPlugin, lockfile MavenLockFile, c
 			current.coordinates.unresolvedVersion = previous.unresolvedVersion
 		}
 		for _, dependency := range plugin.Dependencies {
-			current.dependencies.set(newMergedPluginDependency(dependency, lockfile, context))
+			if entry := newMergedPluginDependency(dependency, lockfile, context); !entry.coordinates.unresolvedName {
+				current.dependencies.set(entry)
+			}
 		}
 	}
 
