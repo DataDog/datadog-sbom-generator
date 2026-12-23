@@ -364,4 +364,45 @@ val scalaVerInterp = s"reflect-${scalaVersion.value}"
 			assert.Equal(t, tc.want, got)
 		}
 	})
+
+	t.Run("qualified ThisBuild and Global scalaVersion.value reads honor their named scope", func(t *testing.T) {
+		t.Parallel()
+
+		qBuild := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+val projVer = scalaVersion.value
+val projBin = scalaBinaryVersion.value
+val tbVer = (ThisBuild / scalaVersion).value
+val tbBin = (ThisBuild / scalaBinaryVersion).value
+val glVer = (Global / scalaVersion).value
+val glBin = (Global / scalaBinaryVersion).value
+`,
+		})
+		qST := scala.NewSymbolTable(qBuild)
+		qSbt := qBuild.SbtFiles[0]
+		scopedEval := scala.NewEvaluator(qST).WithScopedScalaVersions("3.3.3", "2.13.14", "2.12.20")
+		projectOnlyEval := scala.NewEvaluator(qST).WithScalaVersion("3.3.3")
+
+		for _, tc := range []struct {
+			name       string
+			wantScoped string
+			projOnlyOK bool
+		}{
+			{"projVer", "3.3.3", true},
+			{"projBin", "3", true},
+			{"tbVer", "2.13.14", false},
+			{"tbBin", "2.13", false},
+			{"glVer", "2.12.20", false},
+			{"glBin", "2.12", false},
+		} {
+			b, ok := qST.Resolve(qSbt, "", tc.name)
+			require.True(t, ok)
+			got, ok := scopedEval.EvalString(b.File, b.Scope, b.ValueNode)
+			require.True(t, ok, "scoped eval should resolve %s", tc.name)
+			assert.Equal(t, tc.wantScoped, got)
+
+			_, ok = projectOnlyEval.EvalString(b.File, b.Scope, b.ValueNode)
+			assert.Equal(t, tc.projOnlyOK, ok, "project-only eval resolution mismatch for %s", tc.name)
+		}
+	})
 }

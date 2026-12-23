@@ -3,6 +3,7 @@ package scala
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"unicode"
 
 	"github.com/DataDog/datadog-sbom-generator/internal/utility/converter"
@@ -22,7 +23,6 @@ type extractedDep struct {
 	versionRange string
 	depGroups    []string
 	exclusions   []string
-	lhsScope     string
 	blockLoc     models.FilePosition
 	namespaceLoc *models.FilePosition
 	nameLoc      *models.FilePosition
@@ -141,7 +141,46 @@ func (d *depExtractor) extractAll() []extractor.PackageDetails {
 	return deduplicateAndBuildPackages(all)
 }
 
+type configBuckets struct {
+	order   []string
+	entries map[string]*[]extractedDep
+}
+
+func (b *configBuckets) bucket(key string) *[]extractedDep {
+	if b.entries == nil {
+		b.entries = make(map[string]*[]extractedDep)
+	}
+	if ptr, exists := b.entries[key]; exists {
+		return ptr
+	}
+	var s []extractedDep
+	b.order = append(b.order, key)
+	b.entries[key] = &s
+
+	return &s
+}
+
+func (b *configBuckets) flatten() []extractedDep {
+	var out []extractedDep
+	for _, key := range b.order {
+		out = append(out, *b.entries[key]...)
+	}
+
+	return out
+}
+
+func normalizeConfigBucketKey(scope string) string {
+	s := strings.ToLower(strings.TrimSpace(scope))
+	if s == "it" {
+		return "integrationtest"
+	}
+
+	return s
+}
+
 func (d *depExtractor) extractForProject(projectID string, includeRoot bool, sp *Subproject) []extractedDep {
+	thisBuildSV, _ := d.idx.ThisBuildScalaVersion()
+	globalSV, _ := d.idx.GlobalScalaVersion()
 	baseSV, baseSVRef, hasBaseSV := d.idx.ScalaVersionWithRef(projectID)
 	baseAutoScala := d.idx.AutoScalaLibrary(projectID)
 	platforms := d.idx.Platforms(projectID)
@@ -149,40 +188,40 @@ func (d *depExtractor) extractForProject(projectID string, includeRoot bool, sp 
 		platforms = []Platform{PlatformJVM}
 	}
 
-	var baseSettings []ExprRef
-	baseSettings = append(baseSettings, d.idx.GlobalSettings()...)
-	baseSettings = append(baseSettings, d.idx.ThisBuildSettings()...)
+	var sharedPrefix []ExprRef
+	sharedPrefix = append(sharedPrefix, d.idx.GlobalSettings()...)
+	sharedPrefix = append(sharedPrefix, d.idx.ThisBuildSettings()...)
 	if projectID == "" || includeRoot {
-		baseSettings = append(baseSettings, d.idx.RootSettings()...)
-	}
-	if projectID != "" {
-		baseSettings = append(baseSettings, d.idx.ProjectSettings(projectID)...)
+		sharedPrefix = append(sharedPrefix, d.idx.RootSettings()...)
 	}
 
 	var out []extractedDep
 	for _, plat := range platforms {
 		sv, svRef, hasSV := baseSV, baseSVRef, hasBaseSV
 		autoScala := baseAutoScala
-		settings := append([]ExprRef(nil), baseSettings...)
-		if sp != nil && len(sp.PlatformSettings[plat]) > 0 {
-			platSettings := sp.PlatformSettings[plat]
-			sv, svRef, hasSV, autoScala = d.applyPlatformOverrides(platSettings, sv, svRef, hasSV, autoScala)
-			settings = append(settings, platSettings...)
+		settings := append([]ExprRef(nil), sharedPrefix...)
+		if sp != nil && len(sp.PlatformSettings) > 0 {
+			var projSettings []ExprRef
+			projSettings, sv, svRef, hasSV, autoScala = d.idx.resolvePlatformTarget(sp, plat)
+			settings = append(settings, projSettings...)
+		} else if projectID != "" {
+			settings = append(settings, d.idx.ProjectSettings(projectID)...)
 		}
 
 		ctx := targetEvalCtx{
-			eval:         d.eval.WithScalaVersion(sv),
+			eval:         d.eval.WithScopedScalaVersions(sv, thisBuildSV, globalSV),
 			scalaVersion: sv,
 			platform:     plat,
 			isSbt2:       d.isSbt2,
 		}
 
-		var deps []extractedDep
-		var overrides []extractedDep
+		var depsBuckets configBuckets
+		var overrideBuckets configBuckets
 		for _, setting := range settings {
-			d.processSetting(setting, ctx, &deps, &overrides)
+			d.processSetting(setting, ctx, &depsBuckets, &overrideBuckets)
 		}
 
+		deps := depsBuckets.flatten()
 		if autoScala && hasSV && sv != "" {
 			if implicitDep, ok := buildImplicitScalaDep(sv, svRef, deps); ok {
 				deps = append(deps, implicitDep)
@@ -190,40 +229,10 @@ func (d *depExtractor) extractForProject(projectID string, includeRoot bool, sp 
 		}
 
 		out = append(out, deps...)
-		out = append(out, overrides...)
+		out = append(out, overrideBuckets.flatten()...)
 	}
 
 	return out
-}
-
-func (d *depExtractor) applyPlatformOverrides(platSettings []ExprRef, sv string, svRef ExprRef, hasSV bool, autoScala bool) (string, ExprRef, bool, bool) {
-	for _, ref := range platSettings {
-		node := unwrapExpr(ref.Node)
-		if node == nil || node.Kind() != "infix_expression" {
-			continue
-		}
-		op := node.ChildByFieldName("operator")
-		if op == nil || op.Utf8Text(ref.File.Source) != ":=" {
-			continue
-		}
-		info, ok := d.idx.parseSettingKeyInfo(ref.File, ref.Scope, node.ChildByFieldName("left"))
-		if !ok {
-			continue
-		}
-		rhs := node.ChildByFieldName("right")
-		switch info.key {
-		case "scalaVersion":
-			if v, vf, vn, resolved := d.eval.EvalRefStringWithNode(ExprRef{Node: rhs, File: ref.File, Scope: ref.Scope}); resolved && v != "" {
-				sv, svRef, hasSV = v, ExprRef{Node: vn, File: vf, Scope: ref.Scope}, true
-			}
-		case "autoScalaLibrary":
-			if b, resolved := d.idx.evalBool(ref.File, ref.Scope, rhs, 0, make(map[*Binding]bool)); resolved {
-				autoScala = b
-			}
-		}
-	}
-
-	return sv, svRef, hasSV, autoScala
 }
 
 func buildImplicitScalaDep(scalaVersion string, svRef ExprRef, explicitDeps []extractedDep) (extractedDep, bool) {
@@ -255,7 +264,7 @@ func buildImplicitScalaDep(scalaVersion string, svRef ExprRef, explicitDeps []ex
 	}, true
 }
 
-func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *[]extractedDep, overrides *[]extractedDep) {
+func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *configBuckets, overrides *configBuckets) {
 	if ref.File == nil || ref.Node == nil {
 		return
 	}
@@ -277,13 +286,13 @@ func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *[]ex
 		return
 	}
 
-	var dst *[]extractedDep
+	var buckets *configBuckets
 	var isConstraint bool
 	switch info.key {
 	case "libraryDependencies":
-		dst = deps
+		buckets = deps
 	case "dependencyOverrides":
-		dst = overrides
+		buckets = overrides
 		isConstraint = true
 	default:
 		// Explicitly ignore mimaPreviousArtifacts and all non-dependency keys.
@@ -298,37 +307,25 @@ func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *[]ex
 			defaultGroups = mapScopeToDepGroups(info.configScope)
 		}
 	}
-	lhsScope := info.configScope
+	dst := buckets.bucket(normalizeConfigBucketKey(info.configScope))
 	rhsRef := ExprRef{Node: node.ChildByFieldName("right"), File: ref.File, Scope: ref.Scope, Env: ref.Env}
 
 	switch op {
 	case "+=":
-		if dep, ok := d.parseAndResolveDep(rhsRef, ctx, defaultGroups, lhsScope, isConstraint); ok {
+		if dep, ok := d.parseAndResolveDep(rhsRef, ctx, defaultGroups, isConstraint); ok {
 			*dst = append(*dst, dep)
 		}
 	case "++=":
-		items := d.evalDepSeq(rhsRef, ctx, defaultGroups, lhsScope, isConstraint)
+		items := d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint)
 		*dst = append(*dst, items...)
 	case ":=":
-		items := d.evalDepSeq(rhsRef, ctx, defaultGroups, lhsScope, isConstraint)
-		if lhsScope == "" {
-			*dst = items
-		} else {
-			filtered := (*dst)[:0]
-			for _, existing := range *dst {
-				if existing.lhsScope != lhsScope {
-					filtered = append(filtered, existing)
-				}
-			}
-			filtered = append(filtered, items...)
-			*dst = filtered
-		}
+		*dst = d.evalDepSeq(rhsRef, ctx, defaultGroups, isConstraint)
 	case "~=":
-		d.applyTransform(rhsRef, ctx, defaultGroups, lhsScope, isConstraint, dst)
+		d.applyTransform(rhsRef, ctx, defaultGroups, isConstraint, dst)
 	}
 }
 
-func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGroups []string, lhsScope string, isConstraint bool) []extractedDep {
+func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool) []extractedDep {
 	refs, ok := ctx.eval.EvalRefExprSeq(seqRef)
 	if !ok {
 		d.warnAt(seqRef.File, seqRef.Node, "skipping unresolvable dependency sequence expression")
@@ -336,7 +333,7 @@ func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGrou
 	}
 	out := make([]extractedDep, 0, len(refs))
 	for _, item := range refs {
-		if dep, ok := d.parseAndResolveDep(item, ctx, defaultGroups, lhsScope, isConstraint); ok {
+		if dep, ok := d.parseAndResolveDep(item, ctx, defaultGroups, isConstraint); ok {
 			out = append(out, dep)
 		}
 	}
@@ -344,7 +341,7 @@ func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGrou
 	return out
 }
 
-func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, defaultGroups []string, lhsScope string, isConstraint bool, dst *[]extractedDep) {
+func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool, dst *[]extractedDep) {
 	param, body, ok := parseUnaryMapper(rhsRef.Node, rhsRef.File.Source)
 	if !ok {
 		d.warnAt(rhsRef.File, rhsRef.Node, "skipping unrecognized ~= dependency transform")
@@ -374,19 +371,19 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 			switch op.Utf8Text(rhsRef.File.Source) {
 			case "++":
 				if matchesParam(left) {
-					*dst = append(*dst, d.evalDepSeq(rhsRef.withNode(right), ctx, defaultGroups, lhsScope, isConstraint)...)
+					*dst = append(*dst, d.evalDepSeq(rhsRef.withNode(right), ctx, defaultGroups, isConstraint)...)
 
 					return
 				}
 				if matchesParam(right) {
-					added := d.evalDepSeq(rhsRef.withNode(left), ctx, defaultGroups, lhsScope, isConstraint)
+					added := d.evalDepSeq(rhsRef.withNode(left), ctx, defaultGroups, isConstraint)
 					*dst = append(added, *dst...)
 
 					return
 				}
 			case ":+":
 				if matchesParam(left) {
-					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(right), ctx, defaultGroups, lhsScope, isConstraint); ok {
+					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(right), ctx, defaultGroups, isConstraint); ok {
 						*dst = append(*dst, dep)
 					}
 
@@ -394,7 +391,7 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 				}
 			case "+:", "::":
 				if matchesParam(right) {
-					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(left), ctx, defaultGroups, lhsScope, isConstraint); ok {
+					if dep, ok := d.parseAndResolveDep(rhsRef.withNode(left), ctx, defaultGroups, isConstraint); ok {
 						*dst = append([]extractedDep{dep}, *dst...)
 					}
 
@@ -434,7 +431,7 @@ func (d *depExtractor) applyTransform(rhsRef ExprRef, ctx targetEvalCtx, default
 		if refs, ok := ctx.eval.EvalRefExprSeq(rhsRef.withNode(body)); ok {
 			var next []extractedDep
 			for _, item := range refs {
-				if dep, ok := d.parseAndResolveDep(item, ctx, defaultGroups, lhsScope, isConstraint); ok {
+				if dep, ok := d.parseAndResolveDep(item, ctx, defaultGroups, isConstraint); ok {
 					next = append(next, dep)
 				}
 			}
@@ -517,7 +514,7 @@ func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCt
 	return false
 }
 
-func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaultGroups []string, lhsScope string, isConstraint bool) (extractedDep, bool) {
+func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool) (extractedDep, bool) {
 	if ref.File == nil || ref.Node == nil {
 		return extractedDep{}, false
 	}
@@ -565,7 +562,6 @@ func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaul
 		versionRange: versionRange,
 		depGroups:    depGroups,
 		exclusions:   pm.exclusions,
-		lhsScope:     lhsScope,
 		blockLoc:     nodeFilePosition(ref.File, blockNode),
 		namespaceLoc: nodeFilePositionPtr(pm.orgFile, pm.orgNode),
 		nameLoc:      nodeFilePositionPtr(pm.artifactFile, pm.artifactNode),

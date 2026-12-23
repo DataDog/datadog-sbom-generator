@@ -18,6 +18,11 @@ const (
 )
 
 // Subproject represents a discovered sbt subproject and its expanded settings expressions.
+type orderedProjectSetting struct {
+	platform Platform // "" for shared .settings(...), otherwise platform-specific
+	ref      ExprRef
+}
+
 type Subproject struct {
 	ID               string
 	ValName          string
@@ -26,6 +31,7 @@ type Subproject struct {
 	Settings         []ExprRef
 	Platforms        []Platform
 	PlatformSettings map[Platform][]ExprRef
+	orderedSettings  []orderedProjectSetting
 }
 
 type versionScope struct {
@@ -240,7 +246,32 @@ func (p *ProjectIndex) ScalaVersionWithRef(project string) (string, ExprRef, boo
 	if p == nil {
 		return "", ExprRef{}, false
 	}
-	for _, s := range p.scopeChain(project) {
+
+	return p.scalaVersionFromChain(p.scopeChain(project))
+}
+
+// ThisBuildScalaVersion resolves scalaVersion in ThisBuild scope (delegating to Global).
+func (p *ProjectIndex) ThisBuildScalaVersion() (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	v, _, ok := p.scalaVersionFromChain([]*versionScope{&p.thisBuild, &p.globalScope})
+
+	return v, ok
+}
+
+// GlobalScalaVersion resolves scalaVersion in Global scope.
+func (p *ProjectIndex) GlobalScalaVersion() (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	v, _, ok := p.scalaVersionFromChain([]*versionScope{&p.globalScope})
+
+	return v, ok
+}
+
+func (p *ProjectIndex) scalaVersionFromChain(chain []*versionScope) (string, ExprRef, bool) {
+	for _, s := range chain {
 		if s == nil || !s.hasScalaVersion {
 			continue
 		}
@@ -253,7 +284,7 @@ func (p *ProjectIndex) ScalaVersionWithRef(project string) (string, ExprRef, boo
 			case "Global":
 				cross, firstRef = crossScalaVersionsFrom([]*versionScope{&p.globalScope})
 			default:
-				cross, firstRef = crossScalaVersionsFrom(p.scopeChain(project))
+				cross, firstRef = crossScalaVersionsFrom(chain)
 			}
 			if len(cross) > 0 && cross[0] != "" {
 				if s.scalaVersionRef.Node != nil {
@@ -271,7 +302,7 @@ func (p *ProjectIndex) ScalaVersionWithRef(project string) (string, ExprRef, boo
 
 		return s.scalaVersion, s.scalaVersionRef, true
 	}
-	if cross, firstRef := crossScalaVersionsFrom(p.scopeChain(project)); len(cross) > 0 && cross[0] != "" {
+	if cross, firstRef := crossScalaVersionsFrom(chain); len(cross) > 0 && cross[0] != "" {
 		return cross[0], firstRef, true
 	}
 
@@ -284,13 +315,40 @@ func (p *ProjectIndex) AutoScalaLibrary(project string) bool {
 	if p == nil {
 		return true
 	}
-	for _, s := range p.scopeChain(project) {
+
+	return autoScalaLibraryFromChain(p.scopeChain(project))
+}
+
+func autoScalaLibraryFromChain(chain []*versionScope) bool {
+	for _, s := range chain {
 		if s != nil && s.hasAutoScalaLibrary {
 			return s.autoScalaLibrary
 		}
 	}
 
 	return true
+}
+
+// resolvePlatformTarget replays shared and platform-specific settings for sp in declaration order
+// without mutating build-wide scopes.
+func (p *ProjectIndex) resolvePlatformTarget(sp *Subproject, plat Platform) ([]ExprRef, string, ExprRef, bool, bool) {
+	platScope := &versionScope{}
+	var platBucket []ExprRef
+	for _, entry := range sp.orderedSettings {
+		if entry.platform != "" && entry.platform != plat {
+			continue
+		}
+		p.applySettingWithState(entry.ref, platScope, &platBucket, false, 0, make(map[*Binding]bool), make(map[*treesitter.Node]bool))
+	}
+	chain := []*versionScope{platScope}
+	if sp.Dir == "." {
+		chain = append(chain, &p.rootScope)
+	}
+	chain = append(chain, &p.thisBuild, &p.globalScope)
+	sv, svRef, hasSV := p.scalaVersionFromChain(chain)
+	autoScala := autoScalaLibraryFromChain(chain)
+
+	return platBucket, sv, svRef, hasSV, autoScala
 }
 
 // Platforms resolves the target platform(s) for project, defaulting to [PlatformJVM].
@@ -466,12 +524,17 @@ func (p *ProjectIndex) parseSubprojectVal(pf *ParsedFile, scope string, node *tr
 
 	var settings []ExprRef
 	var platformSettings map[Platform][]ExprRef
+	var ordered []orderedProjectSetting
 	addPlatformSettings := func(pl Platform, args []*treesitter.Node) {
 		if platformSettings == nil {
 			platformSettings = make(map[Platform][]ExprRef)
 		}
 		for _, arg := range args {
-			platformSettings[pl] = append(platformSettings[pl], p.ExpandSettings(ExprRef{Node: arg, File: pf, Scope: scope})...)
+			expanded := p.ExpandSettings(ExprRef{Node: arg, File: pf, Scope: scope})
+			platformSettings[pl] = append(platformSettings[pl], expanded...)
+			for _, s := range expanded {
+				ordered = append(ordered, orderedProjectSetting{platform: pl, ref: s})
+			}
 		}
 	}
 
@@ -479,7 +542,11 @@ func (p *ProjectIndex) parseSubprojectVal(pf *ParsedFile, scope string, node *tr
 		switch steps[i].method {
 		case "settings":
 			for _, arg := range steps[i].args {
-				settings = append(settings, p.ExpandSettings(ExprRef{Node: arg, File: pf, Scope: scope})...)
+				expanded := p.ExpandSettings(ExprRef{Node: arg, File: pf, Scope: scope})
+				settings = append(settings, expanded...)
+				for _, s := range expanded {
+					ordered = append(ordered, orderedProjectSetting{platform: "", ref: s})
+				}
 			}
 		case "jvmSettings":
 			addPlatformSettings(PlatformJVM, steps[i].args)
@@ -508,6 +575,7 @@ func (p *ProjectIndex) parseSubprojectVal(pf *ParsedFile, scope string, node *tr
 		Settings:         settings,
 		Platforms:        platforms,
 		PlatformSettings: platformSettings,
+		orderedSettings:  ordered,
 	}, true
 }
 
@@ -729,7 +797,19 @@ func (p *ProjectIndex) evalFileExpr(pf *ParsedFile, scope string, node *treesitt
 }
 
 func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope, defaultBucket *[]ExprRef) {
-	if ref.File == nil || ref.Node == nil {
+	p.applySettingWithState(ref, defaultTarget, defaultBucket, true, 0, make(map[*Binding]bool), make(map[*treesitter.Node]bool))
+}
+
+func (p *ProjectIndex) applySettingWithState(
+	ref ExprRef,
+	defaultTarget *versionScope,
+	defaultBucket *[]ExprRef,
+	allowBuildScopeWrite bool,
+	depth int,
+	visiting map[*Binding]bool,
+	visitingNodes map[*treesitter.Node]bool,
+) {
+	if ref.File == nil || ref.Node == nil || depth >= maxEvalDepth {
 		return
 	}
 	node := unwrapExpr(ref.Node)
@@ -739,9 +819,14 @@ func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope, de
 	if node.Kind() == "call_expression" {
 		fn := node.ChildByFieldName("function")
 		if hasPathSuffix(fn, ref.File.Source, "inThisBuild") {
+			if !allowBuildScopeWrite || visitingNodes[node] {
+				return
+			}
+			visitingNodes[node] = true
+			defer delete(visitingNodes, node)
 			for _, arg := range collectCallArgs(node.ChildByFieldName("arguments")) {
-				for _, item := range p.ExpandSettings(ExprRef{Node: arg, File: ref.File, Scope: ref.Scope}) {
-					p.applySetting(item, &p.thisBuild, &p.thisBuildSettings)
+				for _, item := range p.expandSettings(ExprRef{Node: arg, File: ref.File, Scope: ref.Scope}, depth+1, visiting) {
+					p.applySettingWithState(item, &p.thisBuild, &p.thisBuildSettings, allowBuildScopeWrite, depth+1, visiting, visitingNodes)
 				}
 			}
 
@@ -776,8 +861,14 @@ func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope, de
 	target, bucket := defaultTarget, defaultBucket
 	switch info.buildScope {
 	case "ThisBuild":
+		if !allowBuildScopeWrite {
+			return
+		}
 		target, bucket = &p.thisBuild, &p.thisBuildSettings
 	case "Global":
+		if !allowBuildScopeWrite {
+			return
+		}
 		target, bucket = &p.globalScope, &p.globalSettings
 	}
 	if bucket != nil {

@@ -677,4 +677,26 @@ lazy val svc = (project in file("svc")).settings(
 		assert.Len(t, idx.RootSettings(), 1)
 		assert.Len(t, idx.ProjectSettings("svc"), 1)
 	})
+
+	t.Run("recursive inThisBuild zero-arg def terminates safely", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+def selfLoop = inThisBuild(Seq(
+  scalaVersion := "2.13.14",
+  selfLoop
+))
+def ping = inThisBuild(pong)
+def pong = inThisBuild(ping)
+selfLoop
+ping
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		v, ok := idx.ScalaVersion("")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+	})
 }

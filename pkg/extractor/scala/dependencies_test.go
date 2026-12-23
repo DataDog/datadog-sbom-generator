@@ -158,7 +158,7 @@ lazy val javaMod = (project in file("java-mod")).settings(
   libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
 )
 lazy val explicitScala = (project in file("explicit")).settings(
-  scalaVersion := "2.13.14",
+  scalaVersion := "2.13.15",
   libraryDependencies += "org.scala-lang" % "scala-library" % "2.13.12"
 )
 `,
@@ -168,7 +168,7 @@ lazy val explicitScala = (project in file("explicit")).settings(
 		pkgs := scala.ExtractDependencies(build, rep)
 		assert.Empty(t, rep.warnings)
 
-		// s2 emits 2.13.14 implicit; explicitScala emits 2.13.12 explicit (and NOT another 2.13.14).
+		// s2 emits 2.13.14 implicit; explicitScala emits 2.13.12 explicit and suppresses its own implicit 2.13.15.
 		var scalaLibVersions []string
 		for _, p := range pkgs {
 			if p.Name == "org.scala-lang:scala-library" {
@@ -177,8 +177,9 @@ lazy val explicitScala = (project in file("explicit")).settings(
 		}
 		assert.Equal(t, []string{"2.13.12", "2.13.14"}, scalaLibVersions)
 
-		// javaMod suppressed 2.12.20.
+		// javaMod suppressed 2.12.20 and explicitScala suppressed 2.13.15.
 		assert.NotContains(t, scalaLibVersions, "2.12.20")
+		assert.NotContains(t, scalaLibVersions, "2.13.15")
 
 		// s3 emits scala3-library_3.
 		s3Pkg, ok := findPkg(pkgs, "org.scala-lang:scala3-library_3", false)
@@ -640,6 +641,178 @@ lazy val mod3 = (project in file("m3")).settings(
 		assert.True(t, okSlf4j)
 		assert.True(t, okCats213)
 		assert.True(t, okCats3)
+	})
+
+	t.Run("recursive inThisBuild zero-arg def terminates safely during extraction", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+def loop = inThisBuild(Seq(
+  autoScalaLibrary := false,
+  libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16",
+  loop
+))
+loop
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+		require.Len(t, pkgs, 1)
+		assert.Equal(t, "org.slf4j:slf4j-api", pkgs[0].Name)
+	})
+
+	t.Run(":= and ~= stay isolated to their configuration bucket", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+autoScalaLibrary := false
+Test / libraryDependencies += "com.test" % "kept-across-unscoped-reset" % "1.0.0"
+IntegrationTest / libraryDependencies += "com.it" % "kept-it" % "1.0.0"
+libraryDependencies += "com.compile" % "dropped-by-reset" % "1.0.0"
+libraryDependencies := Seq("com.compile" % "active-compile" % "2.0.0")
+Test / libraryDependencies ~= (_.map(_.exclude("org.testonly", "excl")))
+libraryDependencies ~= (_.map(_.exclude("org.compileonly", "excl")))
+Test / dependencyOverrides += "com.ov" % "test-ov" % "1.0.0"
+dependencyOverrides := Seq("com.ov" % "compile-ov" % "2.0.0")
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		_, droppedFound := findPkg(pkgs, "com.compile:dropped-by-reset", false)
+		assert.False(t, droppedFound)
+
+		compilePkg, ok := findPkg(pkgs, "com.compile:active-compile", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"org.compileonly:excl"}, compilePkg.Exclusions)
+
+		testPkg, ok := findPkg(pkgs, "com.test:kept-across-unscoped-reset", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"test"}, testPkg.DepGroups)
+		assert.Equal(t, []string{"org.testonly:excl"}, testPkg.Exclusions)
+
+		itPkg, ok := findPkg(pkgs, "com.it:kept-it", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"test"}, itPkg.DepGroups)
+		assert.Empty(t, itPkg.Exclusions)
+
+		_, testOvFound := findPkg(pkgs, "com.ov:test-ov", true)
+		_, compileOvFound := findPkg(pkgs, "com.ov:compile-ov", true)
+		assert.True(t, testOvFound)
+		assert.True(t, compileOvFound)
+	})
+
+	t.Run("crossProject preserves interleaved setting order and shadows unresolved platform scalaVersion", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+ThisBuild / scalaVersion := "2.13.14"
+
+lazy val interleaved = crossProject(JSPlatform, JVMPlatform)
+  .in(file("interleaved"))
+  .settings(libraryDependencies += "com.ord" %%% "before-js-reset" % "1.0.0")
+  .jsSettings(libraryDependencies := Seq("com.ord" %%% "js-only" % "1.0.0"))
+  .settings(libraryDependencies += "com.ord" %%% "after-js-reset" % "1.0.0")
+
+lazy val versionOrder = crossProject(JSPlatform, JVMPlatform)
+  .in(file("version-order"))
+  .jsSettings(scalaVersion := "3.3.3")
+  .settings(
+    scalaVersion := "2.13.14",
+    libraryDependencies += "com.ver" %%% "ordered-lib" % "1.0.0"
+  )
+
+lazy val shadowedJS = crossProject(JSPlatform)
+  .in(file("shadowed"))
+  .settings(
+    autoScalaLibrary := true,
+    scalaVersion := "2.13.11"
+  )
+  .jsSettings(
+    scalaVersion := sys.env("JS_SCALA"),
+    libraryDependencies += "com.shadow" %%% "js-dynamic-sv" % "1.0.0"
+  )
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+
+		// interleaved: JVM keeps before-js-reset and after-js-reset; JS drops before-js-reset and keeps js-only + after-js-reset.
+		_, okBeforeJVM := findPkg(pkgs, "com.ord:before-js-reset_2.13", false)
+		_, okBeforeJS := findPkg(pkgs, "com.ord:before-js-reset_sjs1_2.13", false)
+		_, okJSOnly := findPkg(pkgs, "com.ord:js-only_sjs1_2.13", false)
+		_, okAfterJVM := findPkg(pkgs, "com.ord:after-js-reset_2.13", false)
+		_, okAfterJS := findPkg(pkgs, "com.ord:after-js-reset_sjs1_2.13", false)
+		assert.True(t, okBeforeJVM)
+		assert.False(t, okBeforeJS)
+		assert.True(t, okJSOnly)
+		assert.True(t, okAfterJVM)
+		assert.True(t, okAfterJS)
+
+		// versionOrder: later .settings(scalaVersion := "2.13.14") wins over earlier .jsSettings(scalaVersion := "3.3.3").
+		_, okOrdJVM := findPkg(pkgs, "com.ver:ordered-lib_2.13", false)
+		_, okOrdJS213 := findPkg(pkgs, "com.ver:ordered-lib_sjs1_2.13", false)
+		_, okOrdJS3 := findPkg(pkgs, "com.ver:ordered-lib_sjs1_3", false)
+		assert.True(t, okOrdJVM)
+		assert.True(t, okOrdJS213)
+		assert.False(t, okOrdJS3)
+
+		// shadowedJS: unresolved platform scalaVersion shadows parent 2.13.11, skips dep with warning, and omits implicit scala-library.
+		_, okShadowed := findPkg(pkgs, "com.shadow:js-dynamic-sv_sjs1_2.13", false)
+		_, okShadowedScala := findPkg(pkgs, "org.scala-lang:scala-library", false)
+		assert.False(t, okShadowed)
+		assert.False(t, okShadowedScala)
+		assert.Len(t, rep.warnings, 1)
+	})
+
+	t.Run("qualified ThisBuild and Global scalaVersion.value reads use their named scope", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+ThisBuild / scalaVersion := "2.13.14"
+
+lazy val mod = (project in file("mod")).settings(
+  scalaVersion := "3.3.3",
+  libraryDependencies ++= Seq(
+    "com.ex" % "from-proj" % scalaVersion.value,
+    "com.ex" % "from-thisbuild" % (ThisBuild / scalaVersion).value,
+    "com.ex" % "from-thisbuild-bin" % (ThisBuild / scalaBinaryVersion).value,
+    "com.ex" % "from-unset-global" % (Global / scalaVersion).value
+  )
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+
+		pProj, ok := findPkg(pkgs, "com.ex:from-proj", false)
+		require.True(t, ok)
+		assert.Equal(t, "3.3.3", pProj.Version)
+
+		pTB, ok := findPkg(pkgs, "com.ex:from-thisbuild", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", pTB.Version)
+
+		pTBBin, ok := findPkg(pkgs, "com.ex:from-thisbuild-bin", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.13", pTBBin.Version)
+
+		// Global / scalaVersion is not set, so it must warn and skip instead of returning project 3.3.3.
+		_, okGlobal := findPkg(pkgs, "com.ex:from-unset-global", false)
+		assert.False(t, okGlobal)
+		assert.Len(t, rep.warnings, 1)
 	})
 
 	t.Run("nil build returns nil safely", func(t *testing.T) {

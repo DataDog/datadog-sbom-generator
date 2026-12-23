@@ -27,8 +27,10 @@ type ExprRef struct {
 // Evaluator folds static Scala/sbt string and sequence expressions using a SymbolTable.
 // It is immutable after construction and safe for concurrent calls.
 type Evaluator struct {
-	symbols      *SymbolTable
-	scalaVersion string
+	symbols               *SymbolTable
+	scalaVersion          string
+	thisBuildScalaVersion string
+	globalScalaVersion    string
 }
 
 type evalState struct {
@@ -39,14 +41,25 @@ type evalState struct {
 // NewEvaluator constructs an Evaluator backed by symbols.
 func NewEvaluator(symbols *SymbolTable) *Evaluator { return &Evaluator{symbols: symbols} }
 
-// WithScalaVersion returns a copy of e that resolves scalaVersion.value and
+// WithScalaVersion returns a copy of e that resolves unqualified scalaVersion.value and
 // scalaBinaryVersion.value against version.
 func (e *Evaluator) WithScalaVersion(version string) *Evaluator {
+	return e.WithScopedScalaVersions(version, "", "")
+}
+
+// WithScopedScalaVersions returns a copy of e that resolves scalaVersion.value and
+// scalaBinaryVersion.value for the active project, ThisBuild, and Global scopes.
+func (e *Evaluator) WithScopedScalaVersions(project, thisBuild, global string) *Evaluator {
 	if e == nil {
 		return nil
 	}
 
-	return &Evaluator{symbols: e.symbols, scalaVersion: version}
+	return &Evaluator{
+		symbols:               e.symbols,
+		scalaVersion:          project,
+		thisBuildScalaVersion: thisBuild,
+		globalScalaVersion:    global,
+	}
 }
 
 // EvalString statically evaluates node to a string, returning ("", false) when unresolved.
@@ -205,18 +218,29 @@ func (e *Evaluator) evalStringWithNode(ref ExprRef, st *evalState) (string, *Par
 }
 
 func (e *Evaluator) evalScalaVersionKey(node *treesitter.Node, src []byte) (string, bool) {
-	if e.scalaVersion == "" {
+	key, scope, ok := parseSettingKey(node, src)
+	if !ok {
 		return "", false
 	}
-	key, _, ok := parseSettingKey(node, src)
-	if !ok {
+	var version string
+	switch scope {
+	case "":
+		version = e.scalaVersion
+	case "ThisBuild":
+		version = e.thisBuildScalaVersion
+	case "Global":
+		version = e.globalScalaVersion
+	default:
+		return "", false
+	}
+	if version == "" {
 		return "", false
 	}
 	switch key {
 	case "scalaVersion":
-		return e.scalaVersion, true
+		return version, true
 	case "scalaBinaryVersion":
-		return scalaBinaryVersion(e.scalaVersion), true
+		return scalaBinaryVersion(version), true
 	default:
 		return "", false
 	}
