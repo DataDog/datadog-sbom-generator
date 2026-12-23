@@ -409,6 +409,44 @@ lazy val svc = project
 		assert.Equal(t, "2.12.20", v)
 	})
 
+	t.Run("top-level Seq and shared settings references in root build.sbt", func(t *testing.T) {
+		t.Parallel()
+
+		seqBuild := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+Seq(
+  scalaVersion := "2.13.14",
+  crossScalaVersions := Seq("2.12.20", "2.13.14")
+)
+`,
+		})
+		seqIdx := scala.NewProjectIndex(seqBuild, scala.NewEvaluator(scala.NewSymbolTable(seqBuild)))
+		v, ok := seqIdx.ScalaVersion("")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+		assert.Equal(t, []string{"2.12.20", "2.13.14"}, seqIdx.CrossScalaVersions(""))
+
+		refBuild := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+val commonSettings = Seq(
+  scalaVersion := "3.3.3",
+  ThisBuild / crossScalaVersions := Seq("2.13.14", "3.3.3")
+)
+commonSettings
+lazy val root = project in file(".")
+lazy val sub = project in file("sub")
+`,
+		})
+		refIdx := scala.NewProjectIndex(refBuild, scala.NewEvaluator(scala.NewSymbolTable(refBuild)))
+		v, ok = refIdx.ScalaVersion("")
+		require.True(t, ok)
+		assert.Equal(t, "3.3.3", v)
+		v, ok = refIdx.ScalaVersion("root")
+		require.True(t, ok)
+		assert.Equal(t, "3.3.3", v)
+		assert.Equal(t, []string{"2.13.14", "3.3.3"}, refIdx.CrossScalaVersions("sub"))
+	})
+
 	t.Run("missing or fully dynamic versions degrade cleanly", func(t *testing.T) {
 		t.Parallel()
 

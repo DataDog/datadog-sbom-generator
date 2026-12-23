@@ -59,7 +59,9 @@ func NewProjectIndex(build *ParsedBuild, eval *Evaluator) *ProjectIndex {
 		idx.discoverInBlock(pf, pf.RootNode(), "")
 		if root := pf.RootNode(); root != nil {
 			for i := range root.NamedChildCount() {
-				idx.applySetting(ExprRef{Node: root.NamedChild(i), File: pf, Scope: ""}, &idx.rootScope)
+				for _, setting := range idx.ExpandSettings(ExprRef{Node: root.NamedChild(i), File: pf, Scope: ""}) {
+					idx.applySetting(setting, &idx.rootScope)
+				}
 			}
 		}
 	}
