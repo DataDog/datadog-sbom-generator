@@ -484,6 +484,43 @@ libraryDependencies ++= Seq(
 		assert.Equal(t, []string{"org.a:b", "*:legacy-xml"}, varargExcl.Exclusions)
 	})
 
+	t.Run("merging duplicate dependencies across projects intersects exclusions", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+ThisBuild / scalaVersion := "2.13.14"
+
+lazy val modA = (project in file("mod-a")).settings(
+  libraryDependencies ++= Seq(
+    ("com.example" % "only-a-excludes" % "1.0.0").exclude("commons-logging", "commons-logging"),
+    ("com.example" % "partial-overlap" % "1.0.0").exclude("a", "b").exclude("c", "d")
+  )
+)
+
+lazy val modB = (project in file("mod-b")).settings(
+  libraryDependencies ++= Seq(
+    "com.example" % "only-a-excludes" % "1.0.0",
+    ("com.example" % "partial-overlap" % "1.0.0").exclude("c", "d").exclude("e", "f")
+  )
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		onlyA, ok := findPkg(pkgs, "com.example:only-a-excludes", false)
+		require.True(t, ok)
+		assert.Empty(t, onlyA.Exclusions)
+
+		overlap, ok := findPkg(pkgs, "com.example:partial-overlap", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"c:d"}, overlap.Exclusions)
+	})
+
 	t.Run("Ivy dynamic ranges route to VersionRange with empty Version", func(t *testing.T) {
 		t.Parallel()
 

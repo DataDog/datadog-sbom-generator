@@ -1217,11 +1217,7 @@ func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails
 			if !dep.isConstraint {
 				out[idx].DepGroups = mergeDepGroups(out[idx].DepGroups, dep.depGroups)
 			}
-			for _, excl := range dep.exclusions {
-				if !slices.Contains(out[idx].Exclusions, excl) {
-					out[idx].Exclusions = append(out[idx].Exclusions, excl)
-				}
-			}
+			out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
 
 			continue
 		}
@@ -1266,4 +1262,18 @@ func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails
 	})
 
 	return out
+}
+
+func intersectExclusions(existing, incoming []string) []string {
+	if len(existing) == 0 || len(incoming) == 0 {
+		return nil
+	}
+	var common []string
+	for _, excl := range existing {
+		if slices.Contains(incoming, excl) && !slices.Contains(common, excl) {
+			common = append(common, excl)
+		}
+	}
+
+	return common
 }
