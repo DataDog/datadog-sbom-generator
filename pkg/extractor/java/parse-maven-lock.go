@@ -863,13 +863,26 @@ type mergedPluginDependency struct {
 	key string
 }
 
+// resolveKeyField resolves a type or classifier for a merge key. A value referencing a property that can't be found is
+// kept as written: resolving it would erase the reference and make it match another dependency, such as the default
+// type or no classifier, while its real value is unknown.
+func resolveKeyField(dependency MavenLockDependency, lockfile MavenLockFile, value string, context extractor.ScanContext) string {
+	value = strings.TrimSpace(value)
+	if hasUnresolvedProperty(lockfile, value, 0) {
+		return value
+	}
+	resolved, _ := dependency.resolvePropertiesValue(lockfile, value, context)
+
+	return resolved
+}
+
 func newMergedPluginDependency(dependency MavenLockDependency, lockfile MavenLockFile, context extractor.ScanContext) mergedPluginDependency {
 	coordinates := dependency.resolveCoordinates(lockfile, context)
-	dependencyType, _ := dependency.resolvePropertiesValue(lockfile, strings.TrimSpace(dependency.Type), context)
+	dependencyType := resolveKeyField(dependency, lockfile, dependency.Type, context)
 	if dependencyType == "" {
 		dependencyType = "jar"
 	}
-	classifier, _ := dependency.resolvePropertiesValue(lockfile, strings.TrimSpace(dependency.Classifier), context)
+	classifier := resolveKeyField(dependency, lockfile, dependency.Classifier, context)
 
 	return mergedPluginDependency{
 		declaration: dependency,

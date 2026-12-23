@@ -3514,6 +3514,8 @@ func TestParseMavenLock_BuildPluginDependencyClassifierProperty(t *testing.T) {
 
 	// The type and classifier are resolved before matching the managed dependency: ${native.classifier} is
 	// natives-linux, so the declared 3.3.4 replaces the managed 3.3.3.
+	// A classifier whose property can't be found is not taken as no classifier: the declared ASM 9.7.1 doesn't
+	// hide the managed, unclassified 9.6.
 	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{
 		{
 			Name:           "org.codehaus.mojo:exec-maven-plugin",
@@ -3526,6 +3528,22 @@ func TestParseMavenLock_BuildPluginDependencyClassifierProperty(t *testing.T) {
 		{
 			Name:           "org.lwjgl:lwjgl",
 			Version:        "3.3.4",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			Name:           "org.ow2.asm:asm",
+			Version:        "9.7.1",
+			PackageManager: models.Maven,
+			Ecosystem:      models.EcosystemMaven,
+			DepGroups:      []string{"build"},
+			IsDirect:       true,
+		},
+		{
+			Name:           "org.ow2.asm:asm",
+			Version:        "9.6",
 			PackageManager: models.Maven,
 			Ecosystem:      models.EcosystemMaven,
 			DepGroups:      []string{"build"},
