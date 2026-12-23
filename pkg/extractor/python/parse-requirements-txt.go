@@ -273,11 +273,32 @@ func (e RequirementsTxtExtractor) PackageManager() models.PackageManager {
 }
 
 func (e RequirementsTxtExtractor) Extract(f extractor.DepFile, context extractor.ScanContext) ([]extractor.PackageDetails, error) {
-	return parseRequirementsTxt(f, map[string]struct{}{})
+	pins := constraintPins{}
+	parsed, err := parseRequirementsTxt(f, map[string]struct{}{}, pins)
+	if err != nil {
+		return []extractor.PackageDetails{}, err
+	}
+	applyConstraints(pins, parsed)
+
+	return slices.Collect(maps.Values(parsed.packages)), nil
 }
 
-func parseRequirementsTxt(f extractor.DepFile, requiredAlready map[string]struct{}) ([]extractor.PackageDetails, error) {
+// parsedRequirements are the packages of a requirements file and of the files it includes,
+// by name@version key. A key is exact when one of its lines pins its version, and loose
+// otherwise.
+type parsedRequirements struct {
+	packages map[string]extractor.PackageDetails
+	loose    map[string]bool
+	exact    map[string]bool
+}
+
+// parseRequirementsTxt parses f and the files it includes. It adds the pins of the constraints
+// files they name to pins: like pip, constraints apply to all the requirements, wherever they
+// are named.
+func parseRequirementsTxt(f extractor.DepFile, requiredAlready map[string]struct{}, pins constraintPins) (parsedRequirements, error) {
 	packages := map[string]extractor.PackageDetails{}
+	looseKeys := map[string]bool{}
+	exactKeys := map[string]bool{}
 
 	group := strings.TrimSuffix(filepath.Base(f.Path()), filepath.Ext(f.Path()))
 	hasGroup := func(groups []string) bool {
@@ -355,7 +376,15 @@ func parseRequirementsTxt(f extractor.DepFile, requiredAlready map[string]struct
 		}
 
 		line = removeComments(line)
-		if ar := strings.TrimPrefix(line, "-r "); ar != line {
+		if cf, ok := constraintFile(line); ok {
+			// Constraints don't add packages, but they pin the version of the ones required
+			// without an exact pin. A constraints file that can't be read is skipped: the
+			// requirements still are what the files declare.
+			_ = pins.readConstraints(f, cf)
+
+			continue
+		}
+		if ar, ok := optionValue(line, "-r", "--requirement"); ok {
 			if strings.HasPrefix(ar, "http://") || strings.HasPrefix(ar, "https://") {
 				// If the linked requirement file is not locally stored, we skip it
 				continue
@@ -374,19 +403,19 @@ func parseRequirementsTxt(f extractor.DepFile, requiredAlready map[string]struct
 
 				requiredAlready[af.Path()] = struct{}{}
 
-				details, err := parseRequirementsTxt(af, requiredAlready)
+				included, err := parseRequirementsTxt(af, requiredAlready, pins)
 				if err != nil {
 					return fmt.Errorf("failed to include %s: %w", line, err)
 				}
 
-				for _, detail := range details {
-					packages[detail.Name+"@"+detail.Version] = detail
-				}
+				maps.Copy(packages, included.packages)
+				maps.Copy(looseKeys, included.loose)
+				maps.Copy(exactKeys, included.exact)
 
 				return nil
 			}()
 			if err != nil {
-				return []extractor.PackageDetails{}, err
+				return parsedRequirements{}, err
 			}
 
 			continue
@@ -406,6 +435,12 @@ func parseRequirementsTxt(f extractor.DepFile, requiredAlready map[string]struct
 		if _, ok := packages[key]; !ok {
 			packages[key] = detail
 		}
+		// A wildcard such as "==2.*" allows several versions, so it doesn't pin one
+		if pinned := extractPinnedVersionFromLine(line); pinned != "" && pinned == detail.Version && !strings.Contains(pinned, "*") {
+			exactKeys[key] = true
+		} else {
+			looseKeys[key] = true
+		}
 		d := packages[key]
 		if !hasGroup(d.DepGroups) {
 			d.DepGroups = append(d.DepGroups, group)
@@ -424,10 +459,43 @@ func parseRequirementsTxt(f extractor.DepFile, requiredAlready map[string]struct
 	}
 
 	if err := scanner.Err(); err != nil {
-		return []extractor.PackageDetails{}, fmt.Errorf("error while scanning %s: %w", f.Path(), err)
+		return parsedRequirements{}, fmt.Errorf("error while scanning %s: %w", f.Path(), err)
 	}
 
-	return slices.Collect(maps.Values(packages)), nil
+	return parsedRequirements{packages: packages, loose: looseKeys, exact: exactKeys}, nil
+}
+
+// applyConstraints gives each loosely required package the version that the constraints
+// files pin, and locates it on that pin. A package that one line pins exactly keeps its pin.
+func applyConstraints(pins constraintPins, parsed parsedRequirements) {
+	for _, key := range slices.Sorted(maps.Keys(parsed.loose)) {
+		pkg, ok := parsed.packages[key]
+		if !ok || parsed.exact[key] {
+			continue
+		}
+		pin, ok := pins.onlyPinFor(pkg.Name)
+		if !ok {
+			continue
+		}
+
+		delete(parsed.packages, key)
+		pkg.Version = pin.Version
+		locateAtPin(&pkg, pin)
+		pinnedKey := pkg.Name + "@" + pkg.Version
+		// Another line may already require this version: it keeps its location, and takes the
+		// groups and directness of this one, so that a production requirement isn't lost to a
+		// dev one
+		if existing, exists := parsed.packages[pinnedKey]; exists {
+			for _, group := range pkg.DepGroups {
+				if !slices.Contains(existing.DepGroups, group) {
+					existing.DepGroups = append(existing.DepGroups, group)
+				}
+			}
+			existing.IsDirect = existing.IsDirect || pkg.IsDirect
+			pkg = existing
+		}
+		parsed.packages[pinnedKey] = pkg
+	}
 }
 
 var RequirementsExtractor = RequirementsTxtExtractor{

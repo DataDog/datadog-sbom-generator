@@ -47,10 +47,19 @@ func (m RequirementsInMatcher) Match(sourceFile extractor.DepFile, packages []ex
 	// This prevents a later duplicate-name entry (e.g. two marker-specific pins for
 	// the same package) from overwriting a location that was already correctly set.
 	claimed := make(map[int]bool, len(packages))
+	// pinnedHere tracks the packages whose .in line pins their exact version.
+	pinnedHere := make(map[int]bool, len(packages))
+	var constraintFiles []string
 
 	for index, line := range lines {
 		lineNumber := index + 1
 		trimmedLine := strings.TrimSpace(line)
+
+		if cf, ok := constraintFile(removeComments(trimmedLine)); ok {
+			constraintFiles = append(constraintFiles, cf)
+
+			continue
+		}
 
 		// Skip comments, blanks, options (-r, --index-url, etc.), and bare URLs.
 		// Do NOT skip PEP 508 direct references like "pkg @ https://..." — those start
@@ -108,6 +117,7 @@ func (m RequirementsInMatcher) Match(sourceFile extractor.DepFile, packages []ex
 
 		for _, key := range toUpdate {
 			claimed[key] = true
+			pinnedHere[key] = pinnedVersion != "" && pinnedVersion == packages[key].Version
 
 			packages[key].LocationRole = models.LocationRoleManifest
 			packages[key].BlockLocation = models.FilePosition{
@@ -136,7 +146,34 @@ func (m RequirementsInMatcher) Match(sourceFile extractor.DepFile, packages []ex
 		}
 	}
 
+	locateConstrainedPackages(sourceFile, constraintFiles, packages, pinnedHere)
+
 	return nil
+}
+
+// locateConstrainedPackages locates the packages that the .in file's constraints files pin,
+// on that pin, unless the .in file pins them itself. pip-compile resolves them to that version,
+// so the constraints file is where it is declared, whether the .in file requires the package
+// without a version or another package pulls it in.
+func locateConstrainedPackages(sourceFile extractor.DepFile, constraintFiles []string, packages []extractor.PackageDetails, pinnedHere map[int]bool) {
+	if len(constraintFiles) == 0 {
+		return
+	}
+
+	pins := constraintPins{}
+	for _, cf := range constraintFiles {
+		// A constraints file that can't be read leaves the locations found so far.
+		_ = pins.readConstraints(sourceFile, cf)
+	}
+
+	for i := range packages {
+		if pinnedHere[i] {
+			continue
+		}
+		if pin, ok := pins.pinFor(packages[i].Name, packages[i].Version); ok {
+			locateAtPin(&packages[i], pin)
+		}
+	}
 }
 
 // extractPackageNameFromRequirementsLine extracts the raw package name from a

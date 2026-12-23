@@ -74,6 +74,13 @@ This tool also supports enriching lockfile-derived package information from the 
 - `Pipfile`
 - `pyproject.toml`
 
+#### requirements.txt
+
+- Follows `-r` / `--requirement` includes and `-c` / `--constraint` files stored in the repository.
+- A package that a requirements file requires without an exact pin takes the version its constraints files pin, and is located on that pin. With pip-compile, a package resolved to the version that a constraints file of `requirements.in` pins is located on that pin too, unless `requirements.in` pins it itself.
+- As with pip, constraints apply to all the requirements, those of included files too, and a constraints file's own `-c` files are followed. A wildcard requirement (`==2.*`) counts as unpinned.
+- Only exact pins count: a wildcard pin (`==2.*`) or a pin with an environment marker (`; python_version < '3.10'`) is not applied.
+
 #### pyproject.toml (no lockfile)
 
 - This tool supports extracting packages directly from `pyproject.toml` when no sibling lockfile (`Pipfile.lock`, `poetry.lock`, `pdm.lock`, `uv.lock`) is present.
@@ -108,7 +115,7 @@ This tool also supports enriching lockfile-derived package information from the 
 
 ### Javascript and Typescript
 
-NPM, Yarn and PNPM have workspace support
+NPM, Yarn and PNPM have workspace support. A dependency is located in each `package.json` that declares it: one the root `package.json` declares in `dependencies` stays located there when a workspace declares it too.
 
 #### Bun
 

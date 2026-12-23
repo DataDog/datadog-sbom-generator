@@ -1,0 +1,11 @@
+{
+  "name": "workspace-root-dev-member-prod",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "workspace-1"
+  ],
+  "devDependencies": {
+    "semver": "^7.3.2"
+  }
+}

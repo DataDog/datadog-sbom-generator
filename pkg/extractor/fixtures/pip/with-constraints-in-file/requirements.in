@@ -1,0 +1,5 @@
+--constraint=base_image_constraints.txt
+
+ray[data]==2.54.0
+pyarrow
+numpy
