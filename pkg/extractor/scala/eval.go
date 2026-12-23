@@ -188,10 +188,11 @@ func (e *Evaluator) evalInterpolatedString(file *ParsedFile, scope string, node 
 				writeLiteral(esc)
 			}
 		case "interpolation":
-			if c.NamedChildCount() != 1 {
+			children := collectCallArgs(c)
+			if len(children) != 1 {
 				return "", false
 			}
-			val, ok := e.evalString(file, scope, c.NamedChild(0), st)
+			val, ok := e.evalString(file, scope, children[0], st)
 			if !ok {
 				return "", false
 			}
@@ -267,8 +268,12 @@ func (e *Evaluator) evalExprSeq(file *ParsedFile, scope string, node *treesitter
 		args := collectCallArgs(node.ChildByFieldName("arguments"))
 		items := make([]ExprRef, 0, len(args))
 		for _, arg := range args {
-			if arg.Kind() == "vararg" && arg.NamedChildCount() >= 1 {
-				sub, ok := e.evalExprSeq(file, scope, arg.NamedChild(0), st)
+			if arg.Kind() == "vararg" {
+				children := collectCallArgs(arg)
+				if len(children) < 1 {
+					return nil, false
+				}
+				sub, ok := e.evalExprSeq(file, scope, children[0], st)
 				if !ok {
 					return nil, false
 				}
@@ -321,15 +326,17 @@ func unwrapExpr(node *treesitter.Node) *treesitter.Node {
 	for node != nil {
 		switch node.Kind() {
 		case "parenthesized_expression", "block":
-			if node.NamedChildCount() != 1 {
+			children := collectCallArgs(node)
+			if len(children) != 1 {
 				return node
 			}
-			node = node.NamedChild(0)
+			node = children[0]
 		case "ascription_expression":
-			if node.NamedChildCount() < 1 {
+			children := collectCallArgs(node)
+			if len(children) < 1 {
 				return node
 			}
-			node = node.NamedChild(0)
+			node = children[0]
 		default:
 			return node
 		}

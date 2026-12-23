@@ -60,6 +60,11 @@ val interpTripleTab = s"""a\tb"""
 val seqHead = Seq("2.13.14", "3.3.3").head
 val concat = "2." + Versions.minor + "." + Versions.patch
 val envDefault = sys.env.getOrElse("SCALA_VER", Versions.scala213)
+val envDefaultCommented = sys.env.getOrElse(
+  // env var name
+  "SCALA_VER",
+  /* default fallback */ Versions.scala213
+)
 val propsDefault = scala.sys.props.getOrElse("scala.ver", "3.3.3")
 val unwrapVal = (Versions.scala213: String).value
 val blockVal = { Versions.scala213 }
@@ -79,6 +84,7 @@ val dag = s"${Versions.major}-${Versions.major}"
 		{"seqHead", "2.13.14"},
 		{"concat", "2.13.14"},
 		{"envDefault", "2.13.14"},
+		{"envDefaultCommented", "2.13.14"},
 		{"propsDefault", "3.3.3"},
 		{"unwrapVal", "2.13.14"},
 		{"blockVal", "2.13.14"},
@@ -131,6 +137,11 @@ val varargScala2 = Seq(Versions.base: _*)
 val varargScala3 = List(Versions.base*)
 val unwrappedSeq = Versions.base.value
 val consList = Versions.v212 :: Versions.v213 :: Nil
+val commentedSeq = Seq(
+  // Scala 2.13
+  "2.13.14",
+  /* Scala 3 */ "3.3.3"
+)
 `
 
 	tests := []struct {
@@ -149,6 +160,7 @@ val consList = Versions.v212 :: Versions.v213 :: Nil
 		{"varargScala3", []string{"2.12.20", "2.13.14"}},
 		{"unwrappedSeq", []string{"2.12.20", "2.13.14"}},
 		{"consList", []string{"2.12.20", "2.13.14"}},
+		{"commentedSeq", []string{"2.13.14", "3.3.3"}},
 	}
 
 	build := parseTestBuild(t, projectFiles, map[string]string{"build.sbt": sbtSrc})

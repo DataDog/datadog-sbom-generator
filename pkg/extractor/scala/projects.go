@@ -202,8 +202,8 @@ func (p *ProjectIndex) expandSettings(expr ExprRef, depth int, visiting map[*Bin
 
 	switch node.Kind() {
 	case "vararg":
-		if node.NamedChildCount() >= 1 {
-			return p.expandSettings(ExprRef{Node: node.NamedChild(0), File: expr.File, Scope: expr.Scope}, depth+1, visiting)
+		if children := collectCallArgs(node); len(children) >= 1 {
+			return p.expandSettings(ExprRef{Node: children[0], File: expr.File, Scope: expr.Scope}, depth+1, visiting)
 		}
 
 		return nil
@@ -680,13 +680,22 @@ func isIdent(node *treesitter.Node, src []byte, want string) bool {
 	return node != nil && node.Kind() == "identifier" && stripBackticks(node.Utf8Text(src)) == want
 }
 
+func isCommentNode(node *treesitter.Node) bool {
+	if node == nil {
+		return false
+	}
+	k := node.Kind()
+
+	return k == "comment" || k == "block_comment"
+}
+
 func collectCallArgs(args *treesitter.Node) []*treesitter.Node {
 	if args == nil {
 		return nil
 	}
 	out := make([]*treesitter.Node, 0, args.NamedChildCount())
 	for i := range args.NamedChildCount() {
-		if c := args.NamedChild(i); c != nil {
+		if c := args.NamedChild(i); c != nil && !isCommentNode(c) {
 			out = append(out, c)
 		}
 	}

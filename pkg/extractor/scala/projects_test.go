@@ -48,6 +48,16 @@ lazy val web = Project(id = "web-ui", base = file("./web/"))
 lazy val cli = project.settings(scalaVersion := "3.3.3")
 lazy val bare = project
 lazy val chained = project.dependsOn(util)
+lazy val commented = (project in file(/* module dir */ "modules/commented"))
+  .settings(
+    // version settings
+    scalaVersion := "2.13.14",
+    crossScalaVersions := Seq(
+      // supported versions
+      "2.13.14",
+      /* Scala 3 */ "3.3.3"
+    )
+  )
 `,
 	})
 
@@ -55,7 +65,7 @@ lazy val chained = project.dependsOn(util)
 	eval := scala.NewEvaluator(st)
 	idx := scala.NewProjectIndex(build, eval)
 
-	require.Len(t, idx.Subprojects(), 8)
+	require.Len(t, idx.Subprojects(), 9)
 
 	root, ok := idx.Subproject("root")
 	require.True(t, ok)
@@ -107,6 +117,14 @@ lazy val chained = project.dependsOn(util)
 	chained, ok := idx.Subproject("chained")
 	require.True(t, ok)
 	assert.Equal(t, "chained", chained.Dir)
+
+	commented, ok := idx.Subproject("commented")
+	require.True(t, ok)
+	assert.Equal(t, "modules/commented", commented.Dir)
+	v, ok = idx.ScalaVersion("commented")
+	require.True(t, ok)
+	assert.Equal(t, "2.13.14", v)
+	assert.Equal(t, []string{"2.13.14", "3.3.3"}, idx.CrossScalaVersions("commented"))
 }
 
 func TestProjectIndex_LookupPrecedenceAndNestedPackages(t *testing.T) {
