@@ -28,6 +28,7 @@ type extractedDep struct {
 	nameLoc      *models.FilePosition
 	versionLoc   *models.FilePosition
 	isConstraint bool
+	seq          int
 }
 
 type parsedModule struct {
@@ -144,6 +145,7 @@ func (d *depExtractor) extractAll() []extractor.PackageDetails {
 type configBuckets struct {
 	order   []string
 	entries map[string]*[]extractedDep
+	nextSeq int
 }
 
 func (b *configBuckets) bucket(key string) *[]extractedDep {
@@ -160,11 +162,23 @@ func (b *configBuckets) bucket(key string) *[]extractedDep {
 	return &s
 }
 
+func (b *configBuckets) stampUnassigned(items []extractedDep) {
+	for i := range items {
+		if items[i].seq == 0 {
+			b.nextSeq++
+			items[i].seq = b.nextSeq
+		}
+	}
+}
+
 func (b *configBuckets) flatten() []extractedDep {
 	var out []extractedDep
 	for _, key := range b.order {
 		out = append(out, *b.entries[key]...)
 	}
+	slices.SortFunc(out, func(a, b extractedDep) int {
+		return cmp.Compare(a.seq, b.seq)
+	})
 
 	return out
 }
@@ -323,6 +337,7 @@ func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *conf
 	case "~=":
 		d.applyTransform(rhsRef, ctx, defaultGroups, isConstraint, dst)
 	}
+	buckets.stampUnassigned(*dst)
 }
 
 func (d *depExtractor) evalDepSeq(seqRef ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool) []extractedDep {

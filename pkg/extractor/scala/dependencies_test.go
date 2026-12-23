@@ -643,17 +643,20 @@ lazy val mod3 = (project in file("m3")).settings(
 		assert.True(t, okCats3)
 	})
 
-	t.Run("recursive inThisBuild zero-arg def terminates safely during extraction", func(t *testing.T) {
+	t.Run("recursive parenthesized/braced inThisBuild zero-arg def terminates safely during extraction", func(t *testing.T) {
 		t.Parallel()
 
 		build := parseTestBuild(t, nil, map[string]string{
 			"build.sbt": `
-def loop = inThisBuild(Seq(
+def loopA = ({ inThisBuild(Seq(
   autoScalaLibrary := false,
   libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16",
-  loop
-))
-loop
+  loopA,
+  loopB,
+  loopA
+)) })
+def loopB = { inThisBuild(Seq(loopA, loopB)) }
+loopA
 `,
 		})
 
@@ -662,6 +665,58 @@ loop
 		assert.Empty(t, rep.warnings)
 		require.Len(t, pkgs, 1)
 		assert.Equal(t, "org.slf4j:slf4j-api", pkgs[0].Name)
+	})
+
+	t.Run("ThisBuild and Global dependencies inside platform settings are retained", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+ThisBuild / scalaVersion := "2.13.14"
+
+lazy val shared = crossProject(JSPlatform, JVMPlatform)
+  .in(file("shared"))
+  .jsSettings(
+    ThisBuild / libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16",
+    Global / libraryDependencies += "com.google.guava" % "guava" % "33.0.0-jre"
+  )
+  .jvmSettings(
+    libraryDependencies += "ch.qos.logback" % "logback-classic" % "1.5.6"
+  )
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+		require.Len(t, pkgs, 3)
+		_, okSlf4j := findPkg(pkgs, "org.slf4j:slf4j-api", false)
+		_, okGuava := findPkg(pkgs, "com.google.guava:guava", false)
+		_, okLogback := findPkg(pkgs, "ch.qos.logback:logback-classic", false)
+		assert.True(t, okSlf4j)
+		assert.True(t, okGuava)
+		assert.True(t, okLogback)
+	})
+
+	t.Run("preserves first surviving declaration location across configuration buckets", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": "autoScalaLibrary := false\n" +
+				"libraryDependencies += \"com.ex\" % \"unrelated\" % \"1.0.0\"\n" +
+				"Test / libraryDependencies += \"com.ex\" % \"shared\" % \"1.0.0\"\n" +
+				"libraryDependencies += \"com.ex\" % \"shared\" % \"1.0.0\"\n",
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		shared, ok := findPkg(pkgs, "com.ex:shared", false)
+		require.True(t, ok)
+		assert.Nil(t, shared.DepGroups)
+		assert.Equal(t, 3, shared.BlockLocation.Line.Start)
 	})
 
 	t.Run(":= and ~= stay isolated to their configuration bucket", func(t *testing.T) {

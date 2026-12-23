@@ -110,8 +110,12 @@ func NewProjectIndex(build *ParsedBuild, eval *Evaluator) *ProjectIndex {
 		s := &versionScope{}
 		idx.projScopes[sp.ID] = s
 		var projBucket []ExprRef
-		for _, setting := range sp.Settings {
-			idx.applySetting(setting, s, &projBucket)
+		for _, entry := range sp.orderedSettings {
+			if entry.platform == "" {
+				idx.applySetting(entry.ref, s, &projBucket)
+			} else {
+				idx.applySetting(entry.ref, nil, nil)
+			}
 		}
 		idx.projSettings[sp.ID] = projBucket
 	}
@@ -338,7 +342,7 @@ func (p *ProjectIndex) resolvePlatformTarget(sp *Subproject, plat Platform) ([]E
 		if entry.platform != "" && entry.platform != plat {
 			continue
 		}
-		p.applySettingWithState(entry.ref, platScope, &platBucket, false, 0, make(map[*Binding]bool), make(map[*treesitter.Node]bool))
+		p.applySettingWithState(entry.ref, platScope, &platBucket, false, 0, make(map[*Binding]bool), make(map[syntaxNodeKey]bool))
 	}
 	chain := []*versionScope{platScope}
 	if sp.Dir == "." {
@@ -796,8 +800,24 @@ func (p *ProjectIndex) evalFileExpr(pf *ParsedFile, scope string, node *treesitt
 	return "", false
 }
 
+type syntaxNodeKey struct {
+	file  *ParsedFile
+	start uint
+	end   uint
+	kind  string
+}
+
+func makeSyntaxNodeKey(file *ParsedFile, node *treesitter.Node) syntaxNodeKey {
+	return syntaxNodeKey{
+		file:  file,
+		start: node.StartByte(),
+		end:   node.EndByte(),
+		kind:  node.Kind(),
+	}
+}
+
 func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope, defaultBucket *[]ExprRef) {
-	p.applySettingWithState(ref, defaultTarget, defaultBucket, true, 0, make(map[*Binding]bool), make(map[*treesitter.Node]bool))
+	p.applySettingWithState(ref, defaultTarget, defaultBucket, true, 0, make(map[*Binding]bool), make(map[syntaxNodeKey]bool))
 }
 
 func (p *ProjectIndex) applySettingWithState(
@@ -807,7 +827,7 @@ func (p *ProjectIndex) applySettingWithState(
 	allowBuildScopeWrite bool,
 	depth int,
 	visiting map[*Binding]bool,
-	visitingNodes map[*treesitter.Node]bool,
+	visitingNodes map[syntaxNodeKey]bool,
 ) {
 	if ref.File == nil || ref.Node == nil || depth >= maxEvalDepth {
 		return
@@ -819,11 +839,12 @@ func (p *ProjectIndex) applySettingWithState(
 	if node.Kind() == "call_expression" {
 		fn := node.ChildByFieldName("function")
 		if hasPathSuffix(fn, ref.File.Source, "inThisBuild") {
-			if !allowBuildScopeWrite || visitingNodes[node] {
+			nodeKey := makeSyntaxNodeKey(ref.File, node)
+			if !allowBuildScopeWrite || visitingNodes[nodeKey] {
 				return
 			}
-			visitingNodes[node] = true
-			defer delete(visitingNodes, node)
+			visitingNodes[nodeKey] = true
+			defer delete(visitingNodes, nodeKey)
 			for _, arg := range collectCallArgs(node.ChildByFieldName("arguments")) {
 				for _, item := range p.expandSettings(ExprRef{Node: arg, File: ref.File, Scope: ref.Scope}, depth+1, visiting) {
 					p.applySettingWithState(item, &p.thisBuild, &p.thisBuildSettings, allowBuildScopeWrite, depth+1, visiting, visitingNodes)

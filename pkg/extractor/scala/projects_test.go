@@ -683,12 +683,14 @@ lazy val svc = (project in file("svc")).settings(
 
 		build := parseTestBuild(t, nil, map[string]string{
 			"build.sbt": `
-def selfLoop = inThisBuild(Seq(
+def ping = (inThisBuild(Seq(pong, selfLoop)))
+def pong = { inThisBuild(Seq(ping, selfLoop)) }
+def selfLoop = ({ inThisBuild(Seq(
   scalaVersion := "2.13.14",
-  selfLoop
-))
-def ping = inThisBuild(pong)
-def pong = inThisBuild(ping)
+  selfLoop,
+  ping,
+  pong
+)) })
 selfLoop
 ping
 `,
