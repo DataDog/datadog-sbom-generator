@@ -28,6 +28,7 @@ type extractedDep struct {
 	nameLoc      *models.FilePosition
 	versionLoc   *models.FilePosition
 	isConstraint bool
+	intransitive bool
 	seq          int
 }
 
@@ -47,7 +48,16 @@ type parsedModule struct {
 	hasScope     bool
 	depGroups    []string
 	exclusions   []string
+	intransitive bool
 	skipped      bool
+}
+
+type peeledModifier struct {
+	exclusions   []string
+	hasScope     bool
+	depGroups    []string
+	crossVersion crossVersionKind
+	intransitive bool
 }
 
 type depExtractor struct {
@@ -66,19 +76,17 @@ type targetEvalCtx struct {
 }
 
 var harmlessModuleModifiers = map[string]bool{
-	"intransitive":  true,
-	"notTransitive": true,
-	"withSources":   true,
-	"withJavadoc":   true,
-	"force":         true,
-	"changing":      true,
-	"classifier":    true,
-	"from":          true,
-	"artifacts":     true,
-	"extra":         true,
-	"inhibitIvy":    true,
-	"sources":       true,
-	"javadoc":       true,
+	"withSources": true,
+	"withJavadoc": true,
+	"force":       true,
+	"changing":    true,
+	"classifier":  true,
+	"from":        true,
+	"artifacts":   true,
+	"extra":       true,
+	"inhibitIvy":  true,
+	"sources":     true,
+	"javadoc":     true,
 }
 
 // ExtractDependencies statically extracts direct Maven-ecosystem dependencies,
@@ -495,6 +503,7 @@ func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCt
 	var hasScope bool
 	var extraGroups []string
 	var extraCV crossVersionKind
+	var extraIntransitive bool
 
 	cur := unwrapExpr(body)
 	for cur != nil {
@@ -515,21 +524,27 @@ func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCt
 						dep.name = dep.org + ":" + resolvedArt
 					}
 				}
+				if extraIntransitive {
+					dep.intransitive = true
+				}
 			}
 
 			return true
 		}
-		next, modExcl, modHasScope, modGroups, modCV, peeled := d.peelSingleModifier(fnRef.withNode(cur), ctx)
+		next, mod, peeled := d.peelSingleModifier(fnRef.withNode(cur), ctx)
 		if !peeled {
 			return false
 		}
-		extraExclusions = append(modExcl, extraExclusions...)
-		if modHasScope && !hasScope {
+		extraExclusions = append(mod.exclusions, extraExclusions...)
+		if mod.hasScope && !hasScope {
 			hasScope = true
-			extraGroups = modGroups
+			extraGroups = mod.depGroups
 		}
-		if modCV != crossVersionDefault && extraCV == crossVersionDefault {
-			extraCV = modCV
+		if mod.crossVersion != crossVersionDefault && extraCV == crossVersionDefault {
+			extraCV = mod.crossVersion
+		}
+		if mod.intransitive {
+			extraIntransitive = true
 		}
 		cur = unwrapExpr(next)
 	}
@@ -590,6 +605,7 @@ func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaul
 		nameLoc:      nodeFilePositionPtr(pm.artifactFile, pm.artifactNode),
 		versionLoc:   nodeFilePositionPtr(pm.versionFile, pm.versionNode),
 		isConstraint: isConstraint,
+		intransitive: pm.intransitive,
 	}, true
 }
 
@@ -621,12 +637,12 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 
 			return d.parseModuleExpr(ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, ctx, depth+1, visiting)
 		}
-		if next, modExcl, modHasScope, modGroups, modCV, peeled := d.peelSingleModifier(ref.withNode(node), ctx); peeled {
+		if next, mod, peeled := d.peelSingleModifier(ref.withNode(node), ctx); peeled {
 			pm, ok := d.parseModuleExpr(ref.withNode(next), ctx, depth+1, visiting)
 			if !ok || pm.skipped {
 				return pm, ok
 			}
-			applyPeeledModifiers(&pm, modExcl, modHasScope, modGroups, modCV)
+			applyPeeledModifiers(&pm, mod)
 
 			return pm, true
 		}
@@ -655,13 +671,37 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 			if isIdent(field, src, "value") {
 				return d.parseModuleExpr(ref.withNode(recv), ctx, depth+1, visiting)
 			}
-			if field != nil && harmlessModuleModifiers[stripBackticks(field.Utf8Text(src))] {
-				return d.parseModuleExpr(ref.withNode(recv), ctx, depth+1, visiting)
+			if field != nil {
+				name := stripBackticks(field.Utf8Text(src))
+				if isIntransitiveModifier(name) {
+					pm, ok := d.parseModuleExpr(ref.withNode(recv), ctx, depth+1, visiting)
+					if !ok || pm.skipped {
+						return pm, ok
+					}
+					pm.intransitive = true
+
+					return pm, true
+				}
+				if harmlessModuleModifiers[name] {
+					return d.parseModuleExpr(ref.withNode(recv), ctx, depth+1, visiting)
+				}
 			}
 		}
 	case "postfix_expression":
-		if op := node.ChildByFieldName("operator"); op != nil && harmlessModuleModifiers[stripBackticks(op.Utf8Text(src))] {
-			return d.parseModuleExpr(ref.withNode(node.ChildByFieldName("operand")), ctx, depth+1, visiting)
+		if op := node.ChildByFieldName("operator"); op != nil {
+			name := stripBackticks(op.Utf8Text(src))
+			if isIntransitiveModifier(name) {
+				pm, ok := d.parseModuleExpr(ref.withNode(node.ChildByFieldName("operand")), ctx, depth+1, visiting)
+				if !ok || pm.skipped {
+					return pm, ok
+				}
+				pm.intransitive = true
+
+				return pm, true
+			}
+			if harmlessModuleModifiers[name] {
+				return d.parseModuleExpr(ref.withNode(node.ChildByFieldName("operand")), ctx, depth+1, visiting)
+			}
 		}
 	case "infix_expression":
 		opNode := node.ChildByFieldName("operator")
@@ -722,12 +762,12 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 				operator: "%",
 			}, true
 		default:
-			if next, modExcl, modHasScope, modGroups, modCV, peeled := d.peelSingleModifier(ref.withNode(node), ctx); peeled {
+			if next, mod, peeled := d.peelSingleModifier(ref.withNode(node), ctx); peeled {
 				pm, ok := d.parseModuleExpr(ref.withNode(next), ctx, depth+1, visiting)
 				if !ok || pm.skipped {
 					return pm, ok
 				}
-				applyPeeledModifiers(&pm, modExcl, modHasScope, modGroups, modCV)
+				applyPeeledModifiers(&pm, mod)
 
 				return pm, true
 			}
@@ -737,27 +777,34 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 	return parsedModule{}, false
 }
 
-func applyPeeledModifiers(pm *parsedModule, modExcl []string, modHasScope bool, modGroups []string, modCV crossVersionKind) {
-	for _, excl := range modExcl {
+func isIntransitiveModifier(name string) bool {
+	return name == "intransitive" || name == "notTransitive"
+}
+
+func applyPeeledModifiers(pm *parsedModule, mod peeledModifier) {
+	for _, excl := range mod.exclusions {
 		if !slices.Contains(pm.exclusions, excl) {
 			pm.exclusions = append(pm.exclusions, excl)
 		}
 	}
-	if modHasScope {
+	if mod.hasScope {
 		pm.hasScope = true
-		pm.depGroups = modGroups
+		pm.depGroups = mod.depGroups
 	}
-	if modCV != crossVersionDefault {
-		pm.crossVersion = modCV
+	if mod.crossVersion != crossVersionDefault {
+		pm.crossVersion = mod.crossVersion
+	}
+	if mod.intransitive {
+		pm.intransitive = true
 	}
 }
 
 // peelSingleModifier peels one outer ModuleID modifier (.exclude, .excludeAll, .cross, % scope,
-// or harmless modifiers like .intransitive() / .withSources()) and returns the receiver node.
-func (d *depExtractor) peelSingleModifier(ref ExprRef, ctx targetEvalCtx) (recv *treesitter.Node, exclusions []string, hasScope bool, groups []string, cv crossVersionKind, ok bool) {
+// .intransitive()/.notTransitive(), or harmless modifiers like .withSources()) and returns the receiver node.
+func (d *depExtractor) peelSingleModifier(ref ExprRef, ctx targetEvalCtx) (*treesitter.Node, peeledModifier, bool) {
 	node := unwrapExpr(ref.Node)
 	if node == nil {
-		return nil, nil, false, nil, crossVersionDefault, false
+		return nil, peeledModifier{}, false
 	}
 	src := ref.File.Source
 
@@ -765,37 +812,48 @@ func (d *depExtractor) peelSingleModifier(ref ExprRef, ctx targetEvalCtx) (recv 
 	case "call_expression":
 		fn := node.ChildByFieldName("function")
 		if fn == nil || fn.Kind() != "field_expression" {
-			return nil, nil, false, nil, crossVersionDefault, false
+			return nil, peeledModifier{}, false
 		}
 		method := stripBackticks(fn.ChildByFieldName("field").Utf8Text(src))
 		args := collectCallArgs(node.ChildByFieldName("arguments"))
-		recv = fn.ChildByFieldName("value")
+		recv := fn.ChildByFieldName("value")
 
 		return d.parseModifierMethod(ref, ctx, recv, method, args)
 	case "field_expression":
-		field := node.ChildByFieldName("field")
-		if field != nil && harmlessModuleModifiers[stripBackticks(field.Utf8Text(src))] {
-			return node.ChildByFieldName("value"), nil, false, nil, crossVersionDefault, true
+		if field := node.ChildByFieldName("field"); field != nil {
+			name := stripBackticks(field.Utf8Text(src))
+			if isIntransitiveModifier(name) {
+				return node.ChildByFieldName("value"), peeledModifier{intransitive: true}, true
+			}
+			if harmlessModuleModifiers[name] {
+				return node.ChildByFieldName("value"), peeledModifier{}, true
+			}
 		}
 	case "postfix_expression":
-		if op := node.ChildByFieldName("operator"); op != nil && harmlessModuleModifiers[stripBackticks(op.Utf8Text(src))] {
-			return node.ChildByFieldName("operand"), nil, false, nil, crossVersionDefault, true
+		if op := node.ChildByFieldName("operator"); op != nil {
+			name := stripBackticks(op.Utf8Text(src))
+			if isIntransitiveModifier(name) {
+				return node.ChildByFieldName("operand"), peeledModifier{intransitive: true}, true
+			}
+			if harmlessModuleModifiers[name] {
+				return node.ChildByFieldName("operand"), peeledModifier{}, true
+			}
 		}
 	case "infix_expression":
 		opNode := node.ChildByFieldName("operator")
 		if opNode == nil {
-			return nil, nil, false, nil, crossVersionDefault, false
+			return nil, peeledModifier{}, false
 		}
 		method := stripBackticks(opNode.Utf8Text(src))
-		recv = node.ChildByFieldName("left")
+		recv := node.ChildByFieldName("left")
 		right := node.ChildByFieldName("right")
 		if method == "%" {
 			g, okScope := d.resolveConfigScope(ref.withNode(right), ctx)
 			if !okScope {
-				return nil, nil, false, nil, crossVersionDefault, false
+				return nil, peeledModifier{}, false
 			}
 
-			return recv, nil, true, g, crossVersionDefault, true
+			return recv, peeledModifier{hasScope: true, depGroups: g}, true
 		}
 		var args []*treesitter.Node
 		if r := unwrapParens(right); r != nil {
@@ -812,42 +870,44 @@ func (d *depExtractor) peelSingleModifier(ref ExprRef, ctx targetEvalCtx) (recv 
 		return d.parseModifierMethod(ref, ctx, recv, method, args)
 	}
 
-	return nil, nil, false, nil, crossVersionDefault, false
+	return nil, peeledModifier{}, false
 }
 
-func (d *depExtractor) parseModifierMethod(ref ExprRef, ctx targetEvalCtx, recv *treesitter.Node, method string, args []*treesitter.Node) (*treesitter.Node, []string, bool, []string, crossVersionKind, bool) {
+func (d *depExtractor) parseModifierMethod(ref ExprRef, ctx targetEvalCtx, recv *treesitter.Node, method string, args []*treesitter.Node) (*treesitter.Node, peeledModifier, bool) {
 	switch method {
 	case "exclude":
 		excl, ok := d.parseExcludeArgs(ref, ctx, args)
 		if !ok {
-			return nil, nil, false, nil, crossVersionDefault, false
+			return nil, peeledModifier{}, false
 		}
 
-		return recv, []string{excl}, false, nil, crossVersionDefault, true
+		return recv, peeledModifier{exclusions: []string{excl}}, true
 	case "excludeAll":
 		excls, ok := d.parseExcludeAllArgs(ref, ctx, args)
 		if !ok {
-			return nil, nil, false, nil, crossVersionDefault, false
+			return nil, peeledModifier{}, false
 		}
 
-		return recv, excls, false, nil, crossVersionDefault, true
+		return recv, peeledModifier{exclusions: excls}, true
 	case "cross":
 		if len(args) != 1 {
-			return nil, nil, false, nil, crossVersionDefault, false
+			return nil, peeledModifier{}, false
 		}
 		cv, ok := d.parseCrossVersionExpr(ref.withNode(args[0]), ctx, 0, make(map[*Binding]bool))
 		if !ok {
-			return nil, nil, false, nil, crossVersionDefault, false
+			return nil, peeledModifier{}, false
 		}
 
-		return recv, nil, false, nil, cv, true
+		return recv, peeledModifier{crossVersion: cv}, true
+	case "intransitive", "notTransitive":
+		return recv, peeledModifier{intransitive: true}, true
 	default:
 		if harmlessModuleModifiers[method] {
-			return recv, nil, false, nil, crossVersionDefault, true
+			return recv, peeledModifier{}, true
 		}
 	}
 
-	return nil, nil, false, nil, crossVersionDefault, false
+	return nil, peeledModifier{}, false
 }
 
 func (d *depExtractor) parseExcludeArgs(ref ExprRef, ctx targetEvalCtx, args []*treesitter.Node) (string, bool) {
@@ -1216,6 +1276,9 @@ func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails
 		if idx, exists := byKey[key]; exists {
 			if !dep.isConstraint {
 				out[idx].DepGroups = mergeDepGroups(out[idx].DepGroups, dep.depGroups)
+				if !dep.intransitive {
+					out[idx].RequiresTransitiveEnrichment = true
+				}
 			}
 			out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
 
@@ -1235,7 +1298,7 @@ func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails
 			VersionLocation:              dep.versionLoc,
 			IsDirect:                     !dep.isConstraint,
 			IsVersionConstraint:          dep.isConstraint,
-			RequiresTransitiveEnrichment: !dep.isConstraint,
+			RequiresTransitiveEnrichment: !dep.isConstraint && !dep.intransitive,
 			DepGroups:                    append([]string(nil), dep.depGroups...),
 			Exclusions:                   append([]string(nil), dep.exclusions...),
 		}

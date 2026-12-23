@@ -544,6 +544,85 @@ lazy val modB = (project in file("mod-b")).settings(
 		assert.Equal(t, []string{"a:b"}, fullWildcard.Exclusions)
 	})
 
+	t.Run("intransitive and notTransitive disable transitive enrichment unless merged with a transitive occurrence", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+ThisBuild / scalaVersion := "2.13.14"
+
+lazy val modA = (project in file("mod-a")).settings(
+  libraryDependencies ++= Seq(
+    ("com.example" % "single-intransitive" % "1.0.0").intransitive(),
+    ("com.example" % "single-not-transitive" % "1.0.0").notTransitive(),
+    ("com.example" % "mixed-transitivity" % "1.0.0").intransitive(),
+    ("com.example" % "both-intransitive" % "1.0.0").intransitive()
+  )
+)
+
+lazy val modB = (project in file("mod-b")).settings(
+  libraryDependencies ++= Seq(
+    "com.example" % "mixed-transitivity" % "1.0.0",
+    ("com.example" % "both-intransitive" % "1.0.0").notTransitive()
+  )
+)
+
+lazy val modC = (project in file("mod-c")).settings(
+  libraryDependencies += "com.example" % "mapped-intransitive" % "1.0.0",
+  libraryDependencies ~= (_.map(_.intransitive()))
+)
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		singleIntrans, ok := findPkg(pkgs, "com.example:single-intransitive", false)
+		require.True(t, ok)
+		assert.False(t, singleIntrans.RequiresTransitiveEnrichment)
+
+		singleNotTrans, ok := findPkg(pkgs, "com.example:single-not-transitive", false)
+		require.True(t, ok)
+		assert.False(t, singleNotTrans.RequiresTransitiveEnrichment)
+
+		mixed, ok := findPkg(pkgs, "com.example:mixed-transitivity", false)
+		require.True(t, ok)
+		assert.True(t, mixed.RequiresTransitiveEnrichment)
+
+		both, ok := findPkg(pkgs, "com.example:both-intransitive", false)
+		require.True(t, ok)
+		assert.False(t, both.RequiresTransitiveEnrichment)
+
+		mapped, ok := findPkg(pkgs, "com.example:mapped-intransitive", false)
+		require.True(t, ok)
+		assert.False(t, mapped.RequiresTransitiveEnrichment)
+	})
+
+	t.Run("config-scoped autoScalaLibrary does not suppress unscoped production scala-library", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+Test / autoScalaLibrary := false
+autoScalaLibrary in IntegrationTest := false
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+		assert.True(t, idx.AutoScalaLibrary(""))
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		scalaLib, ok := findPkg(pkgs, "org.scala-lang:scala-library", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", scalaLib.Version)
+	})
+
 	t.Run("Ivy dynamic ranges route to VersionRange with empty Version", func(t *testing.T) {
 		t.Parallel()
 

@@ -930,7 +930,7 @@ func (p *ProjectIndex) applySettingWithState(
 	case "crossScalaVersions":
 		p.applyCrossScalaVersions(ref, op, rhs, target)
 	case "autoScalaLibrary":
-		if op == ":=" {
+		if op == ":=" && info.configScope == "" && info.configRef.Node == nil {
 			if val, resolved := p.evalBool(ref.File, ref.Scope, rhs, 0, make(map[*Binding]bool)); resolved {
 				target.autoScalaLibrary = val
 				target.hasAutoScalaLibrary = true
