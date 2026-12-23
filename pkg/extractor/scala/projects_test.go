@@ -465,6 +465,36 @@ lazy val sub = project in file("sub")
 		assert.Equal(t, []string{"2.13.14", "3.3.3"}, refIdx.CrossScalaVersions("sub"))
 	})
 
+	t.Run("trailing .in(file(.)) chained after .settings updates Dir and inherits root scalaVersion", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / scalaVersion := "2.12.20"
+scalaVersion := "2.13.14"
+
+lazy val root = project.settings(name := "root").in(file("."))
+lazy val sub = (project.settings(name := "sub") in file("modules/sub"))
+`,
+		})
+
+		idx := scala.NewProjectIndex(build, scala.NewEvaluator(scala.NewSymbolTable(build)))
+
+		root, ok := idx.Subproject("root")
+		require.True(t, ok)
+		assert.Equal(t, ".", root.Dir)
+		v, ok := idx.ScalaVersion("root")
+		require.True(t, ok)
+		assert.Equal(t, "2.13.14", v)
+
+		sub, ok := idx.Subproject("sub")
+		require.True(t, ok)
+		assert.Equal(t, "modules/sub", sub.Dir)
+		v, ok = idx.ScalaVersion("sub")
+		require.True(t, ok)
+		assert.Equal(t, "2.12.20", v)
+	})
+
 	t.Run("missing or fully dynamic versions degrade cleanly", func(t *testing.T) {
 		t.Parallel()
 

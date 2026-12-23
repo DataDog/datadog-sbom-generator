@@ -322,11 +322,15 @@ func (p *ProjectIndex) parseSubprojectVal(pf *ParsedFile, scope string, node *tr
 
 	var settings []ExprRef
 	for i := len(steps) - 1; i >= 0; i-- {
-		if steps[i].method != "settings" {
-			continue
-		}
-		for _, arg := range steps[i].args {
-			settings = append(settings, p.ExpandSettings(ExprRef{Node: arg, File: pf, Scope: scope})...)
+		switch steps[i].method {
+		case "settings":
+			for _, arg := range steps[i].args {
+				settings = append(settings, p.ExpandSettings(ExprRef{Node: arg, File: pf, Scope: scope})...)
+			}
+		case "in":
+			if len(steps[i].args) >= 1 {
+				dir, _ = p.evalFileExpr(pf, scope, steps[i].args[0])
+			}
 		}
 	}
 
@@ -363,7 +367,7 @@ func unwindProjectChain(node *treesitter.Node, src []byte) (*treesitter.Node, []
 				return cur, steps
 			}
 			switch method {
-			case "settings", "enablePlugins", "disablePlugins", "dependsOn", "aggregate", "configure", "configs", "overrideConfigs":
+			case "in", "settings", "enablePlugins", "disablePlugins", "dependsOn", "aggregate", "configure", "configs", "overrideConfigs":
 				arg := unwrapParens(right)
 				args := []*treesitter.Node{arg}
 				if arg != nil && arg.Kind() == "tuple_expression" {
