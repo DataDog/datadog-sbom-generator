@@ -74,6 +74,15 @@ func TestScopeVersionConstraints(t *testing.T) {
 			},
 		},
 		{
+			// Build plugins are reported as packages but don't make the aggregator declare project dependencies.
+			name:    "aggregator with a build plugin still moves its pins to inheriting members",
+			fixture: "aggregator-mixed-build-plugin",
+			want: map[string][]string{
+				"com.fasterxml.jackson.core:jackson-databind@2.18.0": {"agg/member/pom.xml:3"},
+				"org.yaml:snakeyaml@2.4":                             {"agg/inheritor/pom.xml:3"},
+			},
+		},
+		{
 			name:    "module scanned without its parent keys the inherited pins under its own parent element",
 			fixture: "child-repin/child",
 			want: map[string][]string{
