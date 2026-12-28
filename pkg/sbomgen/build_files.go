@@ -21,6 +21,7 @@ const (
 	FileTypePackageJSON     FileType = "package.json"
 	FileTypeBuildGradle     FileType = "build.gradle"
 	FileTypeBuildGradleKts  FileType = "build.gradle.kts"
+	FileTypeBuildSbt        FileType = "build.sbt"
 	FileTypeComposerJSON    FileType = "composer.json"
 	FileTypeGemfile         FileType = "Gemfile"
 	FileTypePackageSwift    FileType = "Package.swift"

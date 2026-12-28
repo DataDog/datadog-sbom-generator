@@ -231,6 +231,7 @@ func TestFileTypeFromBasename(t *testing.T) {
 		{"pom.xml", FileTypePomXML},
 		{"build.gradle", FileTypeBuildGradle},
 		{"build.gradle.kts", FileTypeBuildGradleKts},
+		{"build.sbt", FileTypeBuildSbt},
 		{"composer.json", FileTypeComposerJSON},
 		{"Gemfile", FileTypeGemfile},
 		{"Package.swift", FileTypePackageSwift},
@@ -273,6 +274,38 @@ func TestGetBuildFileTrees_SubdirectoryPaths(t *testing.T) {
 	expected := BuildFile{FileType: FileTypeCargoToml, FilePath: "backend/Cargo.toml"}
 	if _, ok := result[expected]; !ok {
 		t.Errorf("expected key with subdirectory path, got: %v", result)
+	}
+}
+
+func TestGetBuildFileTrees_BuildSbt(t *testing.T) {
+	t.Parallel()
+
+	comp1 := componentWithOccurrences("org.typelevel:cats-core_2.13", "2.12.0",
+		makeLocation("build.sbt", "manifest"),
+	)
+	comp2 := componentWithOccurrences("io.circe:circe-core_3", "0.14.9",
+		makeLocation("services/api/build.sbt", "manifest"),
+	)
+	comp3 := componentWithOccurrences("org.slf4j:slf4j-api", "2.0.16",
+		makeLocation("pom.xml", "manifest"),
+	)
+	sbom := makeSBOM([]cyclonedx.Component{comp1, comp2, comp3})
+
+	result := GetBuildFileTrees(sbom, FileTypeBuildSbt)
+
+	if len(result) != 2 {
+		t.Fatalf("expected 2 build.sbt files after filter, got %d: %v", len(result), result)
+	}
+
+	for _, path := range []string{"build.sbt", "services/api/build.sbt"} {
+		expected := BuildFile{FileType: FileTypeBuildSbt, FilePath: path}
+		rel, ok := result[expected]
+		if !ok {
+			t.Errorf("expected key %+v not found in result: %v", expected, result)
+		}
+		if rel.Dependencies == nil {
+			t.Errorf("expected non-nil Dependencies slice for %+v", expected)
+		}
 	}
 }
 
