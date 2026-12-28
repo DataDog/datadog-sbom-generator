@@ -1499,4 +1499,44 @@ libraryDependencies += "com.google.guava" % "guava" % "33.0.0-jre"
 		assert.Empty(t, guavaByVer["33.0.0-jre"].DepGroups)
 		assert.Equal(t, []string{string(models.DepGroupBuild)}, guavaByVer["32.1.3-jre"].DepGroups)
 	})
+
+	t.Run("deduplication preserves regular project declaration unchanged regardless of build-only declaration order", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "1.10.7", map[string]string{
+			"plugins.sbt": `
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+`,
+		}, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+addCompilerPlugin("org.typelevel" %% "kind-projector" % "0.13.3" cross CrossVersion.full)
+libraryDependencies += ("org.typelevel" %% "kind-projector" % "0.13.3" cross CrossVersion.full).exclude("org.example", "excluded").intransitive()
+libraryDependencies += ("org.slf4j" % "slf4j-api" % "2.0.16" % Test).exclude("org.example", "slf4j-excl").intransitive()
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		// Compiler plugin declared BEFORE the matching .intransitive() project dependency:
+		// the project dependency's location, scope, intransitivity, and exclusions must win unchanged.
+		kp, ok := findPkg(pkgs, "org.typelevel:kind-projector_2.13.14", false)
+		require.True(t, ok)
+		assert.Empty(t, kp.DepGroups)
+		assert.Equal(t, 5, kp.BlockLocation.Line.Start)
+		assert.False(t, kp.RequiresTransitiveEnrichment)
+		assert.Equal(t, []string{"org.example:excluded"}, kp.Exclusions)
+
+		// Project % Test .intransitive() dependency declared BEFORE matching project/plugins.sbt dep:
+		// the build-only entry must not alter DepGroups, RequiresTransitiveEnrichment, or Exclusions.
+		slf4j, ok := findPkg(pkgs, "org.slf4j:slf4j-api", false)
+		require.True(t, ok)
+		assert.Equal(t, []string{"test"}, slf4j.DepGroups)
+		assert.Equal(t, 6, slf4j.BlockLocation.Line.Start)
+		assert.False(t, slf4j.RequiresTransitiveEnrichment)
+		assert.Equal(t, []string{"org.example:slf4j-excl"}, slf4j.Exclusions)
+	})
 }

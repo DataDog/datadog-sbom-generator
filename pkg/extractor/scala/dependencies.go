@@ -51,7 +51,6 @@ type parsedModule struct {
 	exclusions       []string
 	intransitive     bool
 	isCompilerPlugin bool
-	skipped          bool
 }
 
 type peeledModifier struct {
@@ -288,9 +287,6 @@ func (d *depExtractor) parseAddSbtPlugin(
 		return extractedDep{}, false
 	}
 	pm, ok := d.parseModuleExpr(ref.withNode(args[0]), ctx, 0, make(map[*Binding]bool))
-	if pm.skipped {
-		return extractedDep{}, false
-	}
 	if !ok || !pm.hasVersion || pm.org == "" || pm.artifact == "" || pm.version == "" {
 		d.warnAt(ref.File, node, "skipping unresolvable addSbtPlugin expression")
 		return extractedDep{}, false
@@ -775,9 +771,6 @@ func (d *depExtractor) processAddCompilerPlugin(ref ExprRef, node *treesitter.No
 		return
 	}
 	pm, ok := d.parseModuleExpr(ref.withNode(args[0]), ctx, 0, make(map[*Binding]bool))
-	if pm.skipped {
-		return
-	}
 	if !ok || !pm.hasVersion || pm.org == "" || pm.artifact == "" || pm.version == "" {
 		d.warnAt(ref.File, node, "skipping unresolvable addCompilerPlugin expression")
 		return
@@ -798,9 +791,6 @@ func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaul
 		return extractedDep{}, false
 	}
 	pm, ok := d.parseModuleExpr(ref, ctx, 0, make(map[*Binding]bool))
-	if pm.skipped {
-		return extractedDep{}, false
-	}
 	if !ok || !pm.hasVersion || pm.org == "" || pm.artifact == "" || pm.version == "" {
 		d.warnAt(ref.File, ref.Node, "skipping unresolvable dependency expression")
 		return extractedDep{}, false
@@ -889,8 +879,8 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 				return parsedModule{}, false
 			}
 			pm, ok := d.parseModuleExpr(ref.withNode(args[0]), ctx, depth+1, visiting)
-			if !ok || pm.skipped {
-				return pm, ok
+			if !ok {
+				return pm, false
 			}
 			pm.isCompilerPlugin = true
 			pm.hasScope = true
@@ -912,8 +902,8 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 		}
 		if next, mod, peeled := d.peelSingleModifier(ref.withNode(node), ctx); peeled {
 			pm, ok := d.parseModuleExpr(ref.withNode(next), ctx, depth+1, visiting)
-			if !ok || pm.skipped {
-				return pm, ok
+			if !ok {
+				return pm, false
 			}
 			applyPeeledModifiers(&pm, mod)
 
@@ -948,8 +938,8 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 				name := stripBackticks(field.Utf8Text(src))
 				if isIntransitiveModifier(name) {
 					pm, ok := d.parseModuleExpr(ref.withNode(recv), ctx, depth+1, visiting)
-					if !ok || pm.skipped {
-						return pm, ok
+					if !ok {
+						return pm, false
 					}
 					pm.intransitive = true
 
@@ -965,8 +955,8 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 			name := stripBackticks(op.Utf8Text(src))
 			if isIntransitiveModifier(name) {
 				pm, ok := d.parseModuleExpr(ref.withNode(operand), ctx, depth+1, visiting)
-				if !ok || pm.skipped {
-					return pm, ok
+				if !ok {
+					return pm, false
 				}
 				pm.intransitive = true
 
@@ -998,10 +988,7 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 			}, true
 		case "%":
 			// Could be: (1) org % artifact, (2) (org %/%%/%%% artifact) % version, or (3) moduleID % scope.
-			if leftMod, ok := d.parseModuleExpr(ref.withNode(left), ctx, depth+1, visiting); ok || leftMod.skipped {
-				if leftMod.skipped {
-					return leftMod, false
-				}
+			if leftMod, ok := d.parseModuleExpr(ref.withNode(left), ctx, depth+1, visiting); ok {
 				if !leftMod.hasVersion {
 					ver, verF, verN, okVer := ctx.eval.EvalRefStringWithNode(ref.withNode(right))
 					if !okVer || ver == "" {
@@ -1037,8 +1024,8 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 		default:
 			if next, mod, peeled := d.peelSingleModifier(ref.withNode(node), ctx); peeled {
 				pm, ok := d.parseModuleExpr(ref.withNode(next), ctx, depth+1, visiting)
-				if !ok || pm.skipped {
-					return pm, ok
+				if !ok {
+					return pm, false
 				}
 				applyPeeledModifiers(&pm, mod)
 
@@ -1589,15 +1576,25 @@ func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails
 		}
 		if idx, exists := byKey[key]; exists {
 			if !dep.isConstraint {
-				out[idx].DepGroups = mergeDepGroups(out[idx].DepGroups, dep.depGroups)
+				existingBuildOnly := isBuildOnlyGroups(out[idx].DepGroups)
+				incomingBuildOnly := isBuildOnlyGroups(dep.depGroups)
 				switch {
-				case !dep.intransitive && !out[idx].RequiresTransitiveEnrichment:
-					out[idx].RequiresTransitiveEnrichment = true
-					out[idx].Exclusions = append([]string(nil), dep.exclusions...)
-				case !dep.intransitive:
-					out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
-				case !out[idx].RequiresTransitiveEnrichment:
-					out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
+				case existingBuildOnly && !incomingBuildOnly:
+					// A regular project dependency takes precedence over an earlier build-only declaration.
+					out[idx] = buildPackageDetails(dep)
+				case !existingBuildOnly && incomingBuildOnly:
+					// Keep the regular project dependency unchanged when a build-only declaration matches it.
+				default:
+					out[idx].DepGroups = mergeDepGroups(out[idx].DepGroups, dep.depGroups)
+					switch {
+					case !dep.intransitive && !out[idx].RequiresTransitiveEnrichment:
+						out[idx].RequiresTransitiveEnrichment = true
+						out[idx].Exclusions = append([]string(nil), dep.exclusions...)
+					case !dep.intransitive:
+						out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
+					case !out[idx].RequiresTransitiveEnrichment:
+						out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
+					}
 				}
 			} else {
 				out[idx].Exclusions = intersectExclusions(out[idx].Exclusions, dep.exclusions)
@@ -1606,25 +1603,8 @@ func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails
 			continue
 		}
 
-		pkg := extractor.PackageDetails{
-			Name:                         dep.name,
-			Version:                      dep.version,
-			VersionRange:                 dep.versionRange,
-			Ecosystem:                    models.EcosystemMaven,
-			PackageManager:               models.Sbt,
-			BlockLocation:                dep.blockLoc,
-			LocationRole:                 models.LocationRoleManifest,
-			NamespaceLocation:            dep.namespaceLoc,
-			NameLocation:                 dep.nameLoc,
-			VersionLocation:              dep.versionLoc,
-			IsDirect:                     !dep.isConstraint,
-			IsVersionConstraint:          dep.isConstraint,
-			RequiresTransitiveEnrichment: !dep.isConstraint && !dep.intransitive,
-			DepGroups:                    append([]string(nil), dep.depGroups...),
-			Exclusions:                   append([]string(nil), dep.exclusions...),
-		}
 		byKey[key] = len(out)
-		out = append(out, pkg)
+		out = append(out, buildPackageDetails(dep))
 	}
 
 	slices.SortFunc(out, func(a, b extractor.PackageDetails) int {
@@ -1646,6 +1626,30 @@ func deduplicateAndBuildPackages(deps []extractedDep) []extractor.PackageDetails
 	})
 
 	return out
+}
+
+func isBuildOnlyGroups(groups []string) bool {
+	return len(groups) == 1 && groups[0] == string(models.DepGroupBuild)
+}
+
+func buildPackageDetails(dep extractedDep) extractor.PackageDetails {
+	return extractor.PackageDetails{
+		Name:                         dep.name,
+		Version:                      dep.version,
+		VersionRange:                 dep.versionRange,
+		Ecosystem:                    models.EcosystemMaven,
+		PackageManager:               models.Sbt,
+		BlockLocation:                dep.blockLoc,
+		LocationRole:                 models.LocationRoleManifest,
+		NamespaceLocation:            dep.namespaceLoc,
+		NameLocation:                 dep.nameLoc,
+		VersionLocation:              dep.versionLoc,
+		IsDirect:                     !dep.isConstraint,
+		IsVersionConstraint:          dep.isConstraint,
+		RequiresTransitiveEnrichment: !dep.isConstraint && !dep.intransitive,
+		DepGroups:                    append([]string(nil), dep.depGroups...),
+		Exclusions:                   append([]string(nil), dep.exclusions...),
+	}
 }
 
 func intersectExclusions(existing, incoming []string) []string {
