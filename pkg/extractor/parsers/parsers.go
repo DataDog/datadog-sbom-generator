@@ -22,6 +22,7 @@ import (
 	_ "github.com/DataDog/datadog-sbom-generator/pkg/extractor/renv"
 	_ "github.com/DataDog/datadog-sbom-generator/pkg/extractor/ruby"
 	_ "github.com/DataDog/datadog-sbom-generator/pkg/extractor/rust"
+	_ "github.com/DataDog/datadog-sbom-generator/pkg/extractor/scala"
 	_ "github.com/DataDog/datadog-sbom-generator/pkg/extractor/swift"
 	_ "github.com/DataDog/datadog-sbom-generator/pkg/extractor/system"
 )

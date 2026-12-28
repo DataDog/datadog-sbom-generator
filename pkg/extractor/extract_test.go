@@ -118,6 +118,7 @@ func TestListExtractors(t *testing.T) {
 		".github/workflows",
 		"action.yml",
 		"BUILD.bazel",
+		"build.sbt",
 		"bun.lock",
 		"Cargo.lock",
 		"composer.lock",
@@ -174,6 +175,7 @@ func TestIsSupportedExtractor(t *testing.T) {
 		"package-lock.json",
 		"yarn.lock",
 		"pom.xml",
+		"build.sbt",
 		"go.mod",
 		"Gemfile.lock",
 		"composer.lock",
@@ -246,6 +248,15 @@ func TestExpandLanguagesAndPackageManagersToExtractors(t *testing.T) {
 	expected = []string{".github/workflows", "action.yml"}
 	assert.Equal(t, expected, result)
 
+	// Test scala language and sbt package manager expansion
+	result = extractor.ExpandLanguagesAndPackageManagersToExtractors([]string{"scala"})
+	expected = []string{"build.sbt"}
+	assert.Equal(t, expected, result)
+
+	result = extractor.ExpandLanguagesAndPackageManagersToExtractors([]string{"sbt"})
+	expected = []string{"build.sbt"}
+	assert.Equal(t, expected, result)
+
 	// Test invalid language/parser names (should be still be passed - validation is not done here)
 	result = extractor.ExpandLanguagesAndPackageManagersToExtractors([]string{"invalid-language", "go"})
 	expected = []string{"go.mod", "invalid-language"}
@@ -283,6 +294,7 @@ func filesToParsers() map[string]string {
 		".github/workflows/ci.yml":         ".github/workflows",
 		"action.yml":                       "action.yml",
 		"BUILD.bazel":                      "BUILD.bazel",
+		"build.sbt":                        "build.sbt",
 		"buildscript-gradle.lockfile":      "gradle.lockfile",
 		"bun.lock":                         "bun.lock",
 		"Cargo.lock":                       "Cargo.lock",
