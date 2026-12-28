@@ -427,6 +427,45 @@ func TestParseSbt_Snapshots(t *testing.T) {
 				assert.Equal(t, "2.0.16", p.Version)
 			},
 		},
+		{
+			name:    "build plugins and compiler plugins reported in build dev group",
+			fixture: "../fixtures/sbt/plugins/build.sbt",
+			verify: func(t *testing.T, pkgs []extractor.PackageDetails) {
+				t.Helper()
+				for _, p := range pkgs {
+					assert.Equal(t, models.LocationRoleManifest, p.LocationRole, "pkg %s", p.Name)
+				}
+
+				for _, name := range []string{
+					"com.eed3si9n:sbt-assembly_2.12_1.0",
+					"com.github.sbt:sbt-ci-release_2.12_1.0",
+					"com.github.sbt:sbt-native-packager_2.12_1.0",
+					"org.slf4j:slf4j-api",
+					"org.typelevel:kind-projector_2.13.14",
+					"com.olegpy:better-monadic-for_2.13",
+				} {
+					p, found := findPkg(pkgs, name, false)
+					require.True(t, found, "missing %s", name)
+					assert.Equal(t, []string{string(models.DepGroupBuild)}, p.DepGroups, "pkg %s", name)
+					assert.True(t, models.EcosystemMaven.IsDevGroup(p.DepGroups), "pkg %s", name)
+					assert.True(t, p.IsDirect, "pkg %s", name)
+					assert.True(t, p.RequiresTransitiveEnrichment, "pkg %s", name)
+				}
+
+				assembly, ok := findPkg(pkgs, "com.eed3si9n:sbt-assembly_2.12_1.0", false)
+				require.True(t, ok)
+				assert.Equal(t, []string{"commons-logging:commons-logging"}, assembly.Exclusions)
+
+				// Regular project dependency stays non-dev.
+				cats, ok := findPkg(pkgs, "org.typelevel:cats-core_2.13", false)
+				require.True(t, ok)
+				assert.Empty(t, cats.DepGroups)
+
+				// Meta-meta build (project/project/plugins.sbt) must be excluded.
+				_, hasMetaMeta := findPkg(pkgs, "com.example:meta-meta-plugin_2.12_1.0", false)
+				assert.False(t, hasMetaMeta)
+			},
+		},
 	}
 
 	for _, tt := range tests {
