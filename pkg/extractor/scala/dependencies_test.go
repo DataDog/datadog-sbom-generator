@@ -1616,4 +1616,36 @@ libraryDependencies += "org.typelevel" %% "cats-core" % Versions.shared
 		assert.Equal(t, "2.3.0", assembly.Version)
 		assert.Equal(t, []string{string(models.DepGroupBuild)}, assembly.DepGroups)
 	})
+
+	t.Run("~= cross-version transform warns and omits entries when full scalaVersion is unknown", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "1.10.7", map[string]string{
+			"plugins.sbt": `
+libraryDependencies += "com.lihaoyi" %% "os-lib" % "0.10.7"
+libraryDependencies ~= (_.map(_.cross(CrossVersion.full)))
+libraryDependencies += "org.example" %% "after-transform" % "1.0.0"
+`,
+		}, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+
+		// os-lib must be omitted with a warning rather than silently kept as _2.12.
+		_, okOS := findPkg(pkgs, "com.lihaoyi:os-lib_2.12", false)
+		assert.False(t, okOS)
+		assert.Len(t, rep.warnings, 1)
+		assert.Contains(t, rep.warnings[0], "skipping cross-versioned dependency com.lihaoyi:os-lib")
+
+		// Subsequent dependencies remain intact.
+		after, okAfter := findPkg(pkgs, "org.example:after-transform_2.12", false)
+		require.True(t, okAfter)
+		assert.Equal(t, "1.0.0", after.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, after.DepGroups)
+	})
 }

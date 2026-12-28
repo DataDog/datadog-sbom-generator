@@ -737,8 +737,9 @@ func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCt
 	cur := unwrapExpr(body)
 	for cur != nil {
 		if (param == "_" && cur.Kind() == "wildcard") || (param != "_" && isIdent(cur, fnRef.File.Source, param)) {
+			kept := (*dst)[:0]
 			for i := range *dst {
-				dep := &(*dst)[i]
+				dep := (*dst)[i]
 				for _, excl := range extraExclusions {
 					if !slices.Contains(dep.exclusions, excl) {
 						dep.exclusions = append(dep.exclusions, excl)
@@ -752,15 +753,20 @@ func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCt
 					if dep.isCompilerPlugin {
 						platform = PlatformJVM
 					}
-					if resolvedArt, ok := ctx.resolveArtifactName(dep.rawArtifact, dep.operator, extraCV, platform); ok {
-						dep.crossVersion = extraCV
-						dep.name = dep.org + ":" + resolvedArt
+					resolvedArt, ok := ctx.resolveArtifactName(dep.rawArtifact, dep.operator, extraCV, platform)
+					if !ok {
+						d.warnAt(fnRef.File, fnRef.Node, "skipping cross-versioned dependency %s:%s because scalaVersion could not be resolved", dep.org, dep.rawArtifact)
+						continue
 					}
+					dep.crossVersion = extraCV
+					dep.name = dep.org + ":" + resolvedArt
 				}
 				if extraIntransitive {
 					dep.intransitive = true
 				}
+				kept = append(kept, dep)
 			}
+			*dst = kept
 
 			return true
 		}
