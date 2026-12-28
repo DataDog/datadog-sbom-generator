@@ -64,6 +64,9 @@ func NewSymbolTable(build *ParsedBuild) *SymbolTable {
 	for _, pf := range build.ProjectFiles {
 		st.indexFile(pf)
 	}
+	for _, pf := range build.ProjectSbtFiles {
+		st.indexFile(pf)
+	}
 	for _, pf := range build.SbtFiles {
 		st.indexFile(pf)
 	}

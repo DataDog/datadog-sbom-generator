@@ -24,6 +24,27 @@ func (p BuildProperties) IsSbt2() bool {
 	return p.MajorVersion >= 2
 }
 
+// PluginCrossSuffix returns the sbt plugin Maven artifact suffix and meta-build Scala binary
+// version corresponding to sbt.version in project/build.properties:
+//   - sbt 1.x  -> ("_2.12_1.0", "2.12", true)
+//   - sbt 0.13 -> ("_2.10_0.13", "2.10", true)
+//   - sbt 2.x  -> ("_sbt2_3", "3", true)
+//
+// When project/build.properties is absent or sbt.version is unrecognized, it returns the
+// sbt 1.x defaults with known=false so callers can warn and degrade gracefully.
+func (p BuildProperties) PluginCrossSuffix() (string, string, bool) {
+	switch {
+	case p.MajorVersion >= 2:
+		return "_sbt2_3", "3", true
+	case p.MajorVersion == 1:
+		return "_2.12_1.0", "2.12", true
+	case p.MajorVersion == 0 && (p.SbtVersion == "0.13" || strings.HasPrefix(p.SbtVersion, "0.13.") || strings.HasPrefix(p.SbtVersion, "0.13-")):
+		return "_2.10_0.13", "2.10", true
+	default:
+		return "_2.12_1.0", "2.12", false
+	}
+}
+
 // ParseBuildProperties parses a Java .properties file for sbt.version,
 // ignoring blank lines, whitespace, and # or ! comment lines, and accepting
 // '=', ':', or horizontal whitespace as key/value separators.

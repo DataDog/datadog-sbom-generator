@@ -49,26 +49,32 @@ func (f *ParsedFile) RootNode() *treesitter.Node {
 	return f.Tree.RootNode()
 }
 
-// ParsedBuild holds all parsed project/*.scala and root *.sbt files for an sbt BuildRoot.
+// ParsedBuild holds all parsed project/*.scala, project/*.sbt, and root *.sbt files for an sbt BuildRoot.
 type ParsedBuild struct {
-	Root         BuildRoot
-	ProjectFiles []*ParsedFile
-	SbtFiles     []*ParsedFile
+	Root            BuildRoot
+	ProjectFiles    []*ParsedFile
+	ProjectSbtFiles []*ParsedFile
+	SbtFiles        []*ParsedFile
 }
 
-// ParseBuildRoot reads and parses all project/*.scala and root *.sbt files for root.
-// It defensively skips project/plugins.sbt and any file under project/project/.
+// ParseBuildRoot reads and parses all project/*.scala, project/*.sbt, and root *.sbt files for root.
+// It defensively skips any file under project/project/ (and project/plugins.sbt when passed in SbtFiles/ProjectScalaFiles).
 // Callers must call Close() on the returned ParsedBuild.
 func ParseBuildRoot(root BuildRoot) (*ParsedBuild, error) {
 	build := &ParsedBuild{Root: root}
 
 	var err error
-	if build.ProjectFiles, err = parseBuildFiles(root.Dir, root.ProjectScalaFiles, false); err != nil {
+	if build.ProjectFiles, err = parseBuildFiles(root.Dir, root.ProjectScalaFiles, false, true); err != nil {
 		build.Close()
 
 		return nil, err
 	}
-	if build.SbtFiles, err = parseBuildFiles(root.Dir, root.SbtFiles, true); err != nil {
+	if build.ProjectSbtFiles, err = parseBuildFiles(root.Dir, root.ProjectSbtFiles, true, false); err != nil {
+		build.Close()
+
+		return nil, err
+	}
+	if build.SbtFiles, err = parseBuildFiles(root.Dir, root.SbtFiles, true, true); err != nil {
 		build.Close()
 
 		return nil, err
@@ -83,13 +89,14 @@ func (b *ParsedBuild) Close() {
 		return
 	}
 	closeParsedFiles(b.ProjectFiles)
+	closeParsedFiles(b.ProjectSbtFiles)
 	closeParsedFiles(b.SbtFiles)
 }
 
-func parseBuildFiles(rootDir string, paths []string, isSbt bool) ([]*ParsedFile, error) {
+func parseBuildFiles(rootDir string, paths []string, isSbt bool, skipPluginsSbt bool) ([]*ParsedFile, error) {
 	files := make([]*ParsedFile, 0, len(paths))
 	for _, p := range paths {
-		if shouldSkipBuildFile(rootDir, p) {
+		if shouldSkipBuildFile(rootDir, p, skipPluginsSbt) {
 			continue
 		}
 		cleanPath := filepath.Clean(p)
@@ -120,13 +127,13 @@ func closeParsedFiles(files []*ParsedFile) {
 	}
 }
 
-func shouldSkipBuildFile(rootDir string, path string) bool {
+func shouldSkipBuildFile(rootDir string, path string, skipPluginsSbt bool) bool {
 	cleanPath := filepath.Clean(path)
 	if rootDir != "" {
 		if rel, err := filepath.Rel(filepath.Clean(rootDir), cleanPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			s := filepath.ToSlash(rel)
 
-			return s == "project/plugins.sbt" || s == "project/project" || strings.HasPrefix(s, "project/project/")
+			return (skipPluginsSbt && s == "project/plugins.sbt") || s == "project/project" || strings.HasPrefix(s, "project/project/")
 		}
 	}
 	parts := strings.Split(filepath.ToSlash(cleanPath), "/")
@@ -136,5 +143,5 @@ func shouldSkipBuildFile(rootDir string, path string) bool {
 		}
 	}
 
-	return len(parts) >= 2 && parts[len(parts)-2] == projectDirName && parts[len(parts)-1] == "plugins.sbt"
+	return skipPluginsSbt && len(parts) >= 2 && parts[len(parts)-2] == projectDirName && parts[len(parts)-1] == "plugins.sbt"
 }

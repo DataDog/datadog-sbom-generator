@@ -19,12 +19,13 @@ type BuildRoot struct {
 	TriggerFile       string
 	SbtFiles          []string
 	ProjectScalaFiles []string
+	ProjectSbtFiles   []string
 	BuildProperties   BuildProperties
 }
 
-// CollectBuildRoot gathers the root *.sbt files, project/*.scala files, and
-// project/build.properties metadata for a single sbt build root directory.
-// Meta-meta builds (project/project/) and project/plugins.sbt are intentionally excluded.
+// CollectBuildRoot gathers the root *.sbt files, project/*.scala files, project/*.sbt files,
+// and project/build.properties metadata for a single sbt build root directory.
+// Meta-meta builds (project/project/) are intentionally excluded.
 // Callers (the scanner walk in Phase 2) drive directory traversal so .gitignore,
 // --exclude, and per-file error isolation are preserved.
 func CollectBuildRoot(rootDir string) (BuildRoot, error) {
@@ -62,12 +63,17 @@ func CollectBuildRoot(rootDir string) (BuildRoot, error) {
 		}
 		for _, entry := range projEntries {
 			name := entry.Name()
-			if !strings.HasSuffix(name, ".scala") {
-				continue
-			}
-			fullPath := filepath.Join(projectDir, name)
-			if isRegularFile(fullPath) {
-				root.ProjectScalaFiles = append(root.ProjectScalaFiles, fullPath)
+			switch {
+			case strings.HasSuffix(name, ".scala"):
+				fullPath := filepath.Join(projectDir, name)
+				if isRegularFile(fullPath) {
+					root.ProjectScalaFiles = append(root.ProjectScalaFiles, fullPath)
+				}
+			case strings.HasSuffix(name, ".sbt"):
+				fullPath := filepath.Join(projectDir, name)
+				if isRegularFile(fullPath) {
+					root.ProjectSbtFiles = append(root.ProjectSbtFiles, fullPath)
+				}
 			}
 		}
 	}
