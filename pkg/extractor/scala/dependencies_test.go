@@ -1235,3 +1235,268 @@ lazy val mod = (project in file("mod")).settings(
 		assert.Nil(t, scala.ExtractDependencies(nil, nil))
 	})
 }
+
+func TestExtractDependencies_BuildAndCompilerPlugins(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sbt plugin cross-version suffixes for 1.x, 0.13, 2.x, and absent build.properties", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name           string
+			sbtVersion     string
+			wantPluginName string
+			wantHelperName string
+			wantWarnings   int
+		}{
+			{
+				name:           "sbt 1.x uses _2.12_1.0 and Scala 2.12",
+				sbtVersion:     "1.10.7",
+				wantPluginName: "com.eed3si9n:sbt-assembly_2.12_1.0",
+				wantHelperName: "com.example:meta-helper_2.12",
+				wantWarnings:   0,
+			},
+			{
+				name:           "sbt 0.13 uses _2.10_0.13 and Scala 2.10",
+				sbtVersion:     "0.13.18",
+				wantPluginName: "com.eed3si9n:sbt-assembly_2.10_0.13",
+				wantHelperName: "com.example:meta-helper_2.10",
+				wantWarnings:   0,
+			},
+			{
+				name:           "sbt 2.x uses _sbt2_3 and Scala 3",
+				sbtVersion:     "2.0.0-M3",
+				wantPluginName: "com.eed3si9n:sbt-assembly_sbt2_3",
+				wantHelperName: "com.example:meta-helper_3",
+				wantWarnings:   0,
+			},
+			{
+				name:           "absent build.properties warns once and defaults to _2.12_1.0",
+				sbtVersion:     "",
+				wantPluginName: "com.eed3si9n:sbt-assembly_2.12_1.0",
+				wantHelperName: "com.example:meta-helper_2.12",
+				wantWarnings:   1,
+			},
+			{
+				name:           "unrecognized sbt.version warns once and defaults to _2.12_1.0",
+				sbtVersion:     "0.12.4",
+				wantPluginName: "com.eed3si9n:sbt-assembly_2.12_1.0",
+				wantHelperName: "com.example:meta-helper_2.12",
+				wantWarnings:   1,
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				build := parseTestBuildWithProps(t, tt.sbtVersion, map[string]string{
+					"plugins.sbt": `
+addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.0")
+addSbtPlugin("org.scalameta" % "sbt-scalafmt" % "2.5.2")
+libraryDependencies += "com.example" %% "meta-helper" % "1.0.0"
+`,
+				}, map[string]string{
+					"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+`,
+				})
+
+				rep := &recordingReporter{}
+				pkgs := scala.ExtractDependencies(build, rep)
+				assert.Len(t, rep.warnings, tt.wantWarnings)
+
+				pluginPkg, ok := findPkg(pkgs, tt.wantPluginName, false)
+				require.True(t, ok, "missing %s", tt.wantPluginName)
+				assert.Equal(t, "2.3.0", pluginPkg.Version)
+				assert.Equal(t, []string{string(models.DepGroupBuild)}, pluginPkg.DepGroups)
+				assert.True(t, models.EcosystemMaven.IsDevGroup(pluginPkg.DepGroups))
+				assert.True(t, pluginPkg.IsDirect)
+				assert.True(t, pluginPkg.RequiresTransitiveEnrichment)
+				assert.Equal(t, models.LocationRoleManifest, pluginPkg.LocationRole)
+
+				helperPkg, ok := findPkg(pkgs, tt.wantHelperName, false)
+				require.True(t, ok, "missing %s", tt.wantHelperName)
+				assert.Equal(t, "1.0.0", helperPkg.Version)
+				assert.Equal(t, []string{string(models.DepGroupBuild)}, helperPkg.DepGroups)
+				assert.True(t, models.EcosystemMaven.IsDevGroup(helperPkg.DepGroups))
+			})
+		}
+	})
+
+	t.Run("project/*.sbt resolves val and zero-arg def constants, exclusions, intransitive, and build-time libraryDependencies", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "1.10.7", map[string]string{
+			"PluginVersions.scala": `
+object PluginVersions {
+  val ciRelease = "1.5.12"
+  def nativePackagerVersion = "1.10.4"
+}
+`,
+			"plugins.sbt": `
+val assemblyVersion = "2.3.0"
+def scalafmtVersion() = "2.5.2"
+
+addSbtPlugin(("com.eed3si9n" % "sbt-assembly" % assemblyVersion).exclude("commons-logging", "commons-logging"))
+addSbtPlugin(("org.scalameta" % "sbt-scalafmt" % scalafmtVersion()).excludeAll(ExclusionRule(organization = "org.bad")))
+addSbtPlugin(("com.github.sbt" % "sbt-ci-release" % PluginVersions.ciRelease).intransitive())
+inThisBuild(Seq(
+  addSbtPlugin("com.github.sbt" % "sbt-native-packager" % PluginVersions.nativePackagerVersion)
+))
+addSbtPlugin(unknownPlugin)
+`,
+			"build.sbt": `
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16" % Compile
+dependencyOverrides += "com.fasterxml.jackson.core" % "jackson-databind" % "2.17.2"
+`,
+		}, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Len(t, rep.warnings, 1)
+
+		assembly, ok := findPkg(pkgs, "com.eed3si9n:sbt-assembly_2.12_1.0", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.3.0", assembly.Version)
+		assert.Equal(t, []string{"commons-logging:commons-logging"}, assembly.Exclusions)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, assembly.DepGroups)
+		assert.True(t, assembly.RequiresTransitiveEnrichment)
+		assert.Equal(t, models.LocationRoleManifest, assembly.LocationRole)
+		assert.Equal(t, 5, assembly.BlockLocation.Line.Start)
+		assert.GreaterOrEqual(t, assembly.BlockLocation.Column.Start, 1)
+		require.NotNil(t, assembly.NamespaceLocation)
+		require.NotNil(t, assembly.NameLocation)
+		require.NotNil(t, assembly.VersionLocation)
+		assert.Equal(t, 2, assembly.VersionLocation.Line.Start)
+
+		scalafmt, ok := findPkg(pkgs, "org.scalameta:sbt-scalafmt_2.12_1.0", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.5.2", scalafmt.Version)
+		assert.Equal(t, []string{"org.bad:*"}, scalafmt.Exclusions)
+
+		ciRelease, ok := findPkg(pkgs, "com.github.sbt:sbt-ci-release_2.12_1.0", false)
+		require.True(t, ok)
+		assert.Equal(t, "1.5.12", ciRelease.Version)
+		assert.False(t, ciRelease.RequiresTransitiveEnrichment)
+		require.NotNil(t, ciRelease.VersionLocation)
+		assert.Equal(t, filepath.FromSlash("PluginVersions.scala"), filepath.Base(ciRelease.VersionLocation.Filename))
+
+		nativePackager, ok := findPkg(pkgs, "com.github.sbt:sbt-native-packager_2.12_1.0", false)
+		require.True(t, ok)
+		assert.Equal(t, "1.10.4", nativePackager.Version)
+
+		slf4j, ok := findPkg(pkgs, "org.slf4j:slf4j-api", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.0.16", slf4j.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, slf4j.DepGroups)
+
+		// dependencyOverrides in project/*.sbt must not leak into project constraints.
+		_, hasMetaOverride := findPkg(pkgs, "com.fasterxml.jackson.core:jackson-databind", true)
+		assert.False(t, hasMetaOverride)
+	})
+
+	t.Run("compilerPlugin and addCompilerPlugin in build.sbt and project/*.scala including CrossVersion.full and sbt 2 JS", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "2.0.0-M3", map[string]string{
+			"CompilerPlugins.scala": `
+object CompilerPlugins {
+  val kindProjector = compilerPlugin("org.typelevel" %% "kind-projector" % "0.13.3").cross(CrossVersion.full)
+  val sharedSettings = Seq(
+    addCompilerPlugin("com.olegpy" %% "better-monadic-for" % "0.3.1"),
+    addCompilerPlugin("org.example" % "plain-compiler-plugin" % "1.2.3")
+  )
+}
+`,
+		}, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+ThisBuild / scalaVersion := "2.13.14"
+
+lazy val web = (project in file("web"))
+  .enablePlugins(ScalaJSPlugin)
+  .settings(
+    CompilerPlugins.sharedSettings,
+    libraryDependencies += CompilerPlugins.kindProjector,
+    libraryDependencies += "org.scala-js" %%% "scalajs-dom" % "2.8.0"
+  )
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		// Compiler plugins always resolve on JVM (no _sjs1_ suffix even on sbt 2 JS subprojects).
+		kp, ok := findPkg(pkgs, "org.typelevel:kind-projector_2.13.14", false)
+		require.True(t, ok)
+		assert.Equal(t, "0.13.3", kp.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, kp.DepGroups)
+		assert.True(t, models.EcosystemMaven.IsDevGroup(kp.DepGroups))
+		assert.True(t, kp.IsDirect)
+		assert.True(t, kp.RequiresTransitiveEnrichment)
+		assert.Equal(t, models.LocationRoleManifest, kp.LocationRole)
+
+		bmf, ok := findPkg(pkgs, "com.olegpy:better-monadic-for_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, "0.3.1", bmf.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, bmf.DepGroups)
+
+		plain, ok := findPkg(pkgs, "org.example:plain-compiler-plugin", false)
+		require.True(t, ok)
+		assert.Equal(t, "1.2.3", plain.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, plain.DepGroups)
+
+		// Regular JS dependency still gets _sjs1_ suffix.
+		_, okDom := findPkg(pkgs, "org.scala-js:scalajs-dom_sjs1_2.13", false)
+		assert.True(t, okDom)
+	})
+
+	t.Run("deduplication prefers prod dependency over build dependency at same version while preserving distinct versions", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "1.10.7", map[string]string{
+			"plugins.sbt": `
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+libraryDependencies += "com.google.guava" % "guava" % "32.1.3-jre"
+`,
+		}, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+libraryDependencies += "com.google.guava" % "guava" % "33.0.0-jre"
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		// Same name+version in both build.sbt and project/plugins.sbt: prod scope & build.sbt location win.
+		slf4jCount := 0
+		var guavaByVer = make(map[string]extractor.PackageDetails)
+		for _, p := range pkgs {
+			switch p.Name {
+			case "org.slf4j:slf4j-api":
+				slf4jCount++
+				assert.Empty(t, p.DepGroups)
+				assert.False(t, models.EcosystemMaven.IsDevGroup(p.DepGroups))
+				assert.Equal(t, "build.sbt", filepath.Base(p.BlockLocation.Filename))
+			case "com.google.guava:guava":
+				guavaByVer[p.Version] = p
+			}
+		}
+		assert.Equal(t, 1, slf4jCount)
+		require.Len(t, guavaByVer, 2)
+		assert.Empty(t, guavaByVer["33.0.0-jre"].DepGroups)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, guavaByVer["32.1.3-jre"].DepGroups)
+	})
+}
