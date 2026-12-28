@@ -51,27 +51,36 @@ type SymbolTable struct {
 	RootObjects map[string]*Container
 }
 
-// NewSymbolTable indexes all parsed project/*.scala and root *.sbt files in build.
-func NewSymbolTable(build *ParsedBuild) *SymbolTable {
+func newSymbolTableForFiles(fileGroups ...[]*ParsedFile) *SymbolTable {
 	st := &SymbolTable{
 		Files:       make(map[*ParsedFile]*FileScope),
 		Containers:  make(map[string]*Container),
 		RootObjects: make(map[string]*Container),
 	}
-	if build == nil {
-		return st
-	}
-	for _, pf := range build.ProjectFiles {
-		st.indexFile(pf)
-	}
-	for _, pf := range build.ProjectSbtFiles {
-		st.indexFile(pf)
-	}
-	for _, pf := range build.SbtFiles {
-		st.indexFile(pf)
+	for _, files := range fileGroups {
+		for _, pf := range files {
+			st.indexFile(pf)
+		}
 	}
 
 	return st
+}
+
+// NewSymbolTable indexes all parsed project/*.scala and root *.sbt files in build.
+func NewSymbolTable(build *ParsedBuild) *SymbolTable {
+	if build == nil {
+		return newSymbolTableForFiles()
+	}
+
+	return newSymbolTableForFiles(build.ProjectFiles, build.SbtFiles)
+}
+
+func newProjectSbtSymbolTable(build *ParsedBuild) *SymbolTable {
+	if build == nil {
+		return newSymbolTableForFiles()
+	}
+
+	return newSymbolTableForFiles(build.ProjectFiles, build.ProjectSbtFiles)
 }
 
 // Resolve looks up an unqualified identifier from (file, scope).

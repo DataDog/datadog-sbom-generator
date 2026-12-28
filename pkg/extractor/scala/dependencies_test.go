@@ -1580,4 +1580,40 @@ autoScalaLibrary := false
 			assert.Contains(t, w, "skipping")
 		}
 	})
+
+	t.Run("root build.sbt and project plugins.sbt isolate colliding object names", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "1.10.7", map[string]string{
+			"plugins.sbt": `
+object Versions {
+  val shared = "2.3.0"
+}
+addSbtPlugin("com.eed3si9n" % "sbt-assembly" % Versions.shared)
+`,
+		}, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+object Versions {
+  val shared = "2.12.0"
+}
+libraryDependencies += "org.typelevel" %% "cats-core" % Versions.shared
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		assert.Empty(t, rep.warnings)
+
+		cats, ok := findPkg(pkgs, "org.typelevel:cats-core_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.12.0", cats.Version)
+		assert.Empty(t, cats.DepGroups)
+
+		assembly, ok := findPkg(pkgs, "com.eed3si9n:sbt-assembly_2.12_1.0", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.3.0", assembly.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, assembly.DepGroups)
+	})
 }

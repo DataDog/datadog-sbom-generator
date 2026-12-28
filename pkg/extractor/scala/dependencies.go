@@ -192,8 +192,16 @@ func (d *depExtractor) extractProjectSbtDeps() []extractedDep {
 		}
 	}
 
+	metaEval := NewEvaluator(newProjectSbtSymbolTable(d.build)).WithScalaBinaryVersion(metaScalaVersion)
+	meta := &depExtractor{
+		build:  d.build,
+		eval:   metaEval,
+		idx:    &ProjectIndex{eval: metaEval},
+		rep:    d.rep,
+		isSbt2: d.isSbt2,
+	}
 	ctx := targetEvalCtx{
-		eval:               d.eval.WithScalaBinaryVersion(metaScalaVersion),
+		eval:               metaEval,
 		scalaBinaryVersion: metaScalaVersion,
 		platform:           PlatformJVM,
 		isSbt2:             d.isSbt2,
@@ -208,7 +216,7 @@ func (d *depExtractor) extractProjectSbtDeps() []extractedDep {
 			continue
 		}
 		for i := range root.NamedChildCount() {
-			settings := d.expandProjectSbtSettings(ExprRef{Node: root.NamedChild(i), File: pf, Scope: ""}, 0, make(map[syntaxNodeKey]bool))
+			settings := meta.expandProjectSbtSettings(ExprRef{Node: root.NamedChild(i), File: pf, Scope: ""}, 0, make(map[syntaxNodeKey]bool))
 			for _, ref := range settings {
 				node := unwrapExpr(ref.Node)
 				if node == nil || node.HasError() {
@@ -219,25 +227,25 @@ func (d *depExtractor) extractProjectSbtDeps() []extractedDep {
 					fn := node.ChildByFieldName("function")
 					switch {
 					case hasPathSuffix(fn, ref.File.Source, "addSbtPlugin"):
-						if dep, ok := d.parseAddSbtPlugin(ref, node, ctx, pluginSuffix, warnUnknownSbt); ok {
+						if dep, ok := meta.parseAddSbtPlugin(ref, node, ctx, pluginSuffix, warnUnknownSbt); ok {
 							depsBuckets.stamp(&dep)
 							dst := depsBuckets.bucket("")
 							*dst = append(*dst, dep)
 						}
 					case hasPathSuffix(fn, ref.File.Source, "addCompilerPlugin"):
 						prevSeq := depsBuckets.nextSeq
-						d.processAddCompilerPlugin(ref, node, ctx, &depsBuckets)
+						meta.processAddCompilerPlugin(ref, node, ctx, &depsBuckets)
 						if !knownSbtVersion && !warnedUnknownSbt && hasNewCrossVersionDep(&depsBuckets, prevSeq) {
 							warnUnknownSbt(ref.File, node)
 						}
 					}
 				case "infix_expression":
-					info, ok := d.idx.parseSettingKeyInfo(ref.File, ref.Scope, node.ChildByFieldName("left"))
+					info, ok := meta.idx.parseSettingKeyInfo(ref.File, ref.Scope, node.ChildByFieldName("left"))
 					if !ok || info.key != "libraryDependencies" {
 						continue
 					}
 					prevSeq := depsBuckets.nextSeq
-					d.processSetting(ref, ctx, &depsBuckets, &ignoredOverrides)
+					meta.processSetting(ref, ctx, &depsBuckets, &ignoredOverrides)
 					if !knownSbtVersion && !warnedUnknownSbt && hasNewCrossVersionDep(&depsBuckets, prevSeq) {
 						warnUnknownSbt(ref.File, node)
 					}
