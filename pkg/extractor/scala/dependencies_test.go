@@ -1539,4 +1539,45 @@ libraryDependencies += ("org.slf4j" % "slf4j-api" % "2.0.16" % Test).exclude("or
 		assert.False(t, slf4j.RequiresTransitiveEnrichment)
 		assert.Equal(t, []string{"org.example:slf4j-excl"}, slf4j.Exclusions)
 	})
+
+	t.Run("project plugins.sbt resolves binary version but warns and skips full scalaVersion usages", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "1.10.7", map[string]string{
+			"plugins.sbt": `
+libraryDependencies += "com.lihaoyi" %% "os-lib" % "0.10.7"
+libraryDependencies += "org.example" % s"helper_${scalaBinaryVersion.value}" % "1.0.0"
+libraryDependencies += "org.scala-lang" % "scala-reflect" % scalaVersion.value
+libraryDependencies += ("org.example" % "full-lib" % "1.0.0" cross CrossVersion.full)
+libraryDependencies += ("org.example" % "patch-lib" % "2.0.0" cross CrossVersion.patch)
+addCompilerPlugin("org.typelevel" %% "kind-projector" % "0.13.3" cross CrossVersion.full)
+`,
+		}, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+
+		// %% and scalaBinaryVersion.value still resolve to the meta-build binary version (2.12).
+		osLib, ok := findPkg(pkgs, "com.lihaoyi:os-lib_2.12", false)
+		require.True(t, ok)
+		assert.Equal(t, "0.10.7", osLib.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, osLib.DepGroups)
+
+		helper, ok := findPkg(pkgs, "org.example:helper_2.12", false)
+		require.True(t, ok)
+		assert.Equal(t, "1.0.0", helper.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, helper.DepGroups)
+
+		// Full scalaVersion.value, CrossVersion.full, and CrossVersion.patch must not emit bogus 2.12 coordinates.
+		assert.Len(t, pkgs, 2)
+		assert.Len(t, rep.warnings, 4)
+		for _, w := range rep.warnings {
+			assert.Contains(t, w, "skipping")
+		}
+	})
 }

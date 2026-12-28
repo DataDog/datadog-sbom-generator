@@ -70,10 +70,23 @@ type depExtractor struct {
 }
 
 type targetEvalCtx struct {
-	eval         *Evaluator
-	scalaVersion string
-	platform     Platform
-	isSbt2       bool
+	eval               *Evaluator
+	scalaVersion       string
+	scalaBinaryVersion string
+	platform           Platform
+	isSbt2             bool
+}
+
+func (c targetEvalCtx) resolveArtifactName(artifact, operator string, cv crossVersionKind, platform Platform) (string, bool) {
+	if c.scalaVersion == "" && (cv == crossVersionFull || cv == crossVersionPatch) {
+		return "", false
+	}
+	sv := c.scalaVersion
+	if sv == "" {
+		sv = c.scalaBinaryVersion
+	}
+
+	return resolveArtifactName(artifact, operator, cv, sv, platform, c.isSbt2)
 }
 
 var harmlessModuleModifiers = map[string]bool{
@@ -180,10 +193,10 @@ func (d *depExtractor) extractProjectSbtDeps() []extractedDep {
 	}
 
 	ctx := targetEvalCtx{
-		eval:         d.eval.WithScopedScalaVersions(metaScalaVersion, metaScalaVersion, metaScalaVersion),
-		scalaVersion: metaScalaVersion,
-		platform:     PlatformJVM,
-		isSbt2:       d.isSbt2,
+		eval:               d.eval.WithScalaBinaryVersion(metaScalaVersion),
+		scalaBinaryVersion: metaScalaVersion,
+		platform:           PlatformJVM,
+		isSbt2:             d.isSbt2,
 	}
 
 	var depsBuckets configBuckets
@@ -731,7 +744,7 @@ func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCt
 					if dep.isCompilerPlugin {
 						platform = PlatformJVM
 					}
-					if resolvedArt, ok := resolveArtifactName(dep.rawArtifact, dep.operator, extraCV, ctx.scalaVersion, platform, ctx.isSbt2); ok {
+					if resolvedArt, ok := ctx.resolveArtifactName(dep.rawArtifact, dep.operator, extraCV, platform); ok {
 						dep.crossVersion = extraCV
 						dep.name = dep.org + ":" + resolvedArt
 					}
@@ -817,7 +830,7 @@ func (d *depExtractor) resolveParsedModule(
 		platform = PlatformJVM
 	}
 
-	resolvedArtifact, ok := resolveArtifactName(pm.artifact, pm.operator, pm.crossVersion, ctx.scalaVersion, platform, ctx.isSbt2)
+	resolvedArtifact, ok := ctx.resolveArtifactName(pm.artifact, pm.operator, pm.crossVersion, platform)
 	if !ok {
 		d.warnAt(blockFile, blockNode, "skipping cross-versioned dependency %s:%s because scalaVersion could not be resolved", pm.org, pm.artifact)
 		return extractedDep{}, false
