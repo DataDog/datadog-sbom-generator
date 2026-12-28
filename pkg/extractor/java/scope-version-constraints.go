@@ -26,7 +26,7 @@ func ScopeVersionConstraints(r reporter.Reporter, pkgs []extractor.PackageDetail
 	}
 
 	kept := slices.DeleteFunc(pkgs, func(pkg extractor.PackageDetails) bool {
-		return pkg.IsVersionConstraint && !scope.keyedAtDeclaration(pkg, dropped)
+		return isMavenPackage(pkg) && pkg.IsVersionConstraint && !scope.keyedAtDeclaration(pkg, dropped)
 	})
 	scoped := slices.Concat(kept, copies)
 	unique := uniquePins(scoped)
@@ -76,10 +76,10 @@ func newConstraintScope(pkgs []extractor.PackageDetails) constraintScope {
 	}
 
 	for _, pkg := range pkgs {
-		pom := pkg.Source.Path
-		if filepath.Base(pom) != models.MavenFilePath.String() {
+		if !isMavenPackage(pkg) {
 			continue
 		}
+		pom := pkg.Source.Path
 		scope.pomByDir[filepath.Dir(pom)] = pom
 
 		if !pkg.IsVersionConstraint {
@@ -269,11 +269,15 @@ func pinCopy(pin extractor.PackageDetails, block models.FilePosition) extractor.
 
 // uniquePins keeps the first of identical pins: CycloneDX output dedupes their occurrences anyway, but the json
 // format then lists a shared pin under the first pom only.
+func isMavenPackage(pkg extractor.PackageDetails) bool {
+	return filepath.Base(pkg.Source.Path) == models.MavenFilePath.String()
+}
+
 func uniquePins(pkgs []extractor.PackageDetails) []extractor.PackageDetails {
 	seen := map[pinOccurrence]bool{}
 
 	return slices.DeleteFunc(pkgs, func(pkg extractor.PackageDetails) bool {
-		if !pkg.IsVersionConstraint {
+		if !isMavenPackage(pkg) || !pkg.IsVersionConstraint {
 			return false
 		}
 		occurrence := pinOccurrence{

@@ -125,6 +125,28 @@ func TestScopeVersionConstraints_NormalLayoutUnchanged(t *testing.T) {
 	testutility.NewSnapshot().MatchJSON(t, keyedPins(t, root, scoped))
 }
 
+func TestScopeVersionConstraints_PreservesNonMavenConstraints(t *testing.T) {
+	t.Parallel()
+
+	sbtOverride := extractor.PackageDetails{
+		Name:                "com.fasterxml.jackson.core:jackson-databind",
+		Version:             "2.17.2",
+		Ecosystem:           models.EcosystemMaven,
+		PackageManager:      models.Sbt,
+		IsVersionConstraint: true,
+		LocationRole:        models.LocationRoleManifest,
+		Source:              models.SourceInfo{Path: filepath.FromSlash("/repo/build.sbt")},
+		BlockLocation: models.FilePosition{
+			Filename: filepath.FromSlash("/repo/build.sbt"),
+			Line:     models.Position{Start: 5, End: 5},
+			Column:   models.Position{Start: 1, End: 70},
+		},
+	}
+
+	scoped := java.ScopeVersionConstraints(&reporter.VoidReporter{}, []extractor.PackageDetails{sbtOverride})
+	require.Equal(t, []extractor.PackageDetails{sbtOverride}, scoped)
+}
+
 // extractFixture extracts every pom.xml of a scope fixture with absolute paths, as the scanner does.
 func extractFixture(t *testing.T, fixture string) (string, []extractor.PackageDetails) {
 	t.Helper()
