@@ -146,6 +146,10 @@ func ExpandLanguagesAndPackageManagersToExtractors(parsers []string) []string {
 
 var ErrExtractorNotFound = errors.New("could not determine extractor")
 
+// ErrSkipArtifact may be returned by ArtifactExtractor.GetArtifact to suppress
+// bare file-type artifact emission for files that an extractor skips.
+var ErrSkipArtifact = errors.New("skip artifact emission")
+
 // ScanContext is used to pass context to extractors
 // It is passed to extractors to allow them to access the root directory of the scan as well as the reporter
 type ScanContext struct {
@@ -205,17 +209,19 @@ func ExtractDeps(f DepFile, context ScanContext) (Lockfile, error) {
 	defer depFile.Close()
 	if context.ExtractArtifactIds {
 		if e, ok := extractor.(ArtifactExtractor); ok {
-			artifact, err := e.GetArtifact(depFile, context)
-			if err == nil {
-				parsedLockfile.Artifact = artifact
-			}
-			// Even if GetArtifact returned nil, emit a bare file-type component
-			// so every build file that opts in (by implementing ArtifactExtractor)
-			// appears in GetBuildFileTrees. Lockfile-only extractors that do not
-			// implement ArtifactExtractor are intentionally excluded.
-			if parsedLockfile.Artifact == nil {
-				parsedLockfile.Artifact = &models.ScannedArtifact{
-					ArtifactDetail: models.ArtifactDetail{Filename: f.Path()},
+			artifact, artifactErr := e.GetArtifact(depFile, context)
+			if !errors.Is(artifactErr, ErrSkipArtifact) {
+				if artifactErr == nil {
+					parsedLockfile.Artifact = artifact
+				}
+				// Even if GetArtifact returned nil, emit a bare file-type component
+				// so every build file that opts in (by implementing ArtifactExtractor)
+				// appears in GetBuildFileTrees. Lockfile-only extractors that do not
+				// implement ArtifactExtractor are intentionally excluded.
+				if parsedLockfile.Artifact == nil {
+					parsedLockfile.Artifact = &models.ScannedArtifact{
+						ArtifactDetail: models.ArtifactDetail{Filename: f.Path()},
+					}
 				}
 			}
 		}

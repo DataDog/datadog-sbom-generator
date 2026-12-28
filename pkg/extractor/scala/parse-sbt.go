@@ -50,7 +50,20 @@ func (e SbtExtractor) Extract(f extractor.DepFile, context extractor.ScanContext
 	return pkgs, nil
 }
 
+// GetArtifact implements extractor.ArtifactExtractor so active build.sbt roots
+// appear as file-type SBOM components in GetBuildFileTrees even when no package
+// occurrence is located directly in build.sbt.
+func (e SbtExtractor) GetArtifact(f extractor.DepFile, context extractor.ScanContext) (*models.ScannedArtifact, error) {
+	cleanPath := filepath.Clean(f.Path())
+	if filepath.Base(cleanPath) != models.SbtBuildFilePath.String() || !IsBuildRootTrigger(cleanPath, context.RootDir) {
+		return nil, extractor.ErrSkipArtifact
+	}
+
+	return nil, nil
+}
+
 var _ extractor.Extractor = SbtExtractor{}
+var _ extractor.ArtifactExtractor = SbtExtractor{}
 
 //nolint:gochecknoinits
 func init() {

@@ -114,6 +114,144 @@ libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
 	})
 }
 
+func TestSbtExtractor_GetArtifact(t *testing.T) {
+	t.Parallel()
+
+	enabled := map[string]bool{models.SbtBuildFilePath.String(): true}
+
+	t.Run("emits bare artifact for active build.sbt with no direct package occurrences", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		depsPath := filepath.Join(dir, "project", "Dependencies.scala")
+		require.NoError(t, os.MkdirAll(filepath.Dir(depsPath), 0o755))
+		require.NoError(t, os.WriteFile(depsPath, []byte(`
+object Dependencies {
+  val coreDeps = Seq("org.typelevel" %% "cats-core" % "2.12.0")
+}
+`), 0o600))
+		buildPath := filepath.Join(dir, "build.sbt")
+		require.NoError(t, os.WriteFile(buildPath, []byte(`
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+libraryDependencies ++= Dependencies.coreDeps
+`), 0o600))
+
+		f, err := extractor.OpenLocalDepFile(buildPath)
+		require.NoError(t, err)
+		defer f.Close()
+
+		ctx := testutil.GetTestContext()
+		ctx.EnabledParsers = enabled
+		ctx.RootDir = dir
+		ctx.ExtractArtifactIds = true
+
+		artifact, err := scala.SbtExtractor{}.GetArtifact(f, ctx)
+		require.NoError(t, err)
+		assert.Nil(t, artifact)
+
+		lockfile, err := extractor.ExtractDeps(f, ctx)
+		require.NoError(t, err)
+		require.NotNil(t, lockfile.Artifact)
+		assert.Equal(t, f.Path(), lockfile.Artifact.Filename)
+	})
+
+	t.Run("emits bare artifact for empty build.sbt", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		buildPath := filepath.Join(dir, "build.sbt")
+		require.NoError(t, os.WriteFile(buildPath, []byte(""), 0o600))
+
+		f, err := extractor.OpenLocalDepFile(buildPath)
+		require.NoError(t, err)
+		defer f.Close()
+
+		ctx := testutil.GetTestContext()
+		ctx.EnabledParsers = enabled
+		ctx.RootDir = dir
+		ctx.ExtractArtifactIds = true
+
+		lockfile, err := extractor.ExtractDeps(f, ctx)
+		require.NoError(t, err)
+		assert.Empty(t, lockfile.Packages)
+		require.NotNil(t, lockfile.Artifact)
+		assert.Equal(t, f.Path(), lockfile.Artifact.Filename)
+	})
+
+	t.Run("skips artifact for project/build.properties", func(t *testing.T) {
+		t.Parallel()
+
+		for _, fixture := range []string{
+			"../fixtures/sbt/scala2/project/build.properties",
+			"../fixtures/sbt/props-only/project/build.properties",
+		} {
+			f, err := extractor.OpenLocalDepFile(filepath.FromSlash(fixture))
+			require.NoError(t, err)
+			defer f.Close()
+
+			ctx := testutil.GetTestContext()
+			ctx.EnabledParsers = enabled
+			ctx.ExtractArtifactIds = true
+
+			artifact, err := scala.SbtExtractor{}.GetArtifact(f, ctx)
+			require.ErrorIs(t, err, extractor.ErrSkipArtifact)
+			assert.Nil(t, artifact)
+
+			lockfile, err := extractor.ExtractDeps(f, ctx)
+			require.NoError(t, err)
+			assert.Nil(t, lockfile.Artifact)
+		}
+	})
+
+	t.Run("skips artifact for nested meta-build project/build.sbt", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "build.sbt"), []byte("scalaVersion := \"2.13.14\"\n"), 0o600))
+		metaPath := filepath.Join(dir, "project", "build.sbt")
+		require.NoError(t, os.MkdirAll(filepath.Dir(metaPath), 0o755))
+		require.NoError(t, os.WriteFile(metaPath, []byte(""), 0o600))
+
+		f, err := extractor.OpenLocalDepFile(metaPath)
+		require.NoError(t, err)
+		defer f.Close()
+
+		ctx := testutil.GetTestContext()
+		ctx.EnabledParsers = enabled
+		ctx.RootDir = dir
+		ctx.ExtractArtifactIds = true
+
+		artifact, err := scala.SbtExtractor{}.GetArtifact(f, ctx)
+		require.ErrorIs(t, err, extractor.ErrSkipArtifact)
+		assert.Nil(t, artifact)
+
+		lockfile, err := extractor.ExtractDeps(f, ctx)
+		require.NoError(t, err)
+		assert.Nil(t, lockfile.Artifact)
+	})
+
+	t.Run("skips artifact for PomBuild root", func(t *testing.T) {
+		t.Parallel()
+
+		f, err := extractor.OpenLocalDepFile(filepath.FromSlash("../fixtures/sbt/pom-build/build.sbt"))
+		require.NoError(t, err)
+		defer f.Close()
+
+		ctx := testutil.GetTestContext()
+		ctx.EnabledParsers = enabled
+		ctx.ExtractArtifactIds = true
+
+		artifact, err := scala.SbtExtractor{}.GetArtifact(f, ctx)
+		require.ErrorIs(t, err, extractor.ErrSkipArtifact)
+		assert.Nil(t, artifact)
+
+		lockfile, err := extractor.ExtractDeps(f, ctx)
+		require.NoError(t, err)
+		assert.Nil(t, lockfile.Artifact)
+	})
+}
+
 func TestParseSbt_Snapshots(t *testing.T) {
 	t.Parallel()
 
