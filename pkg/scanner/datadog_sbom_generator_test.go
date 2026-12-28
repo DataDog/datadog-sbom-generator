@@ -418,6 +418,96 @@ func Test_DoScan_UnionsConfigFileAndCLIFlagExclusions(t *testing.T) {
 	require.ErrorIs(t, err, NoPackagesFoundErr)
 }
 
+func Test_DoScan_SbtBuildRoots(t *testing.T) {
+	t.Setenv("DD_API_KEY", "")
+	t.Setenv("DD_APP_KEY", "")
+	t.Setenv("DD_JWT_TOKEN", "")
+	t.Setenv("DATADOG_API_KEY", "")
+	t.Setenv("DATADOG_APP_KEY", "")
+	t.Setenv("DATADOG_JWT_TOKEN", "")
+
+	tempDir := t.TempDir()
+	_, err := git.PlainInit(tempDir, false)
+	require.NoError(t, err)
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(tempDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+	}
+
+	writeFile(".gitignore", "ignored-app/\n")
+
+	// Main sbt build root (build.sbt + project/build.properties + project/Dependencies.scala + nested meta-build).
+	writeFile("project/build.properties", "sbt.version=1.10.7\n")
+	writeFile("project/Dependencies.scala", `
+object Dependencies {
+  val catsCore = "org.typelevel" %% "cats-core" % "2.12.0"
+}
+`)
+	writeFile("project/build.sbt", `
+libraryDependencies += "com.meta" % "meta-only-dep" % "1.0.0"
+`)
+	writeFile("build.sbt", `
+scalaVersion := "2.13.14"
+libraryDependencies += Dependencies.catsCore
+dependencyOverrides += "com.fasterxml.jackson.core" % "jackson-databind" % "2.17.2"
+`)
+
+	// PomBuild sub-root (must be skipped).
+	writeFile("pom-delegated/project/plugins.sbt", `addSbtPlugin("com.typesafe.sbt" % "sbt-pom-reader" % "2.4.0")`+"\n")
+	writeFile("pom-delegated/build.sbt", `
+scalaVersion := "2.13.14"
+libraryDependencies += "com.pom" % "pom-only-dep" % "1.0.0"
+`)
+
+	// .gitignore'd sub-root (must be skipped).
+	writeFile("ignored-app/build.sbt", `
+scalaVersion := "2.13.14"
+libraryDependencies += "com.ignored" % "ignored-dep" % "1.0.0"
+`)
+
+	// --exclude'd sub-root (must be skipped).
+	writeFile("excluded-app/build.sbt", `
+scalaVersion := "2.13.14"
+libraryDependencies += "com.excluded" % "excluded-dep" % "1.0.0"
+`)
+
+	// Default scan: ManifestParsers is false (sbt must be enabled by default).
+	results, err := DoScan(ScannerActions{
+		DirectoryPaths: []string{tempDir},
+		Recursive:      true,
+		ExcludePaths:   []string{"excluded-app/**"},
+	}, &reporter.VoidReporter{})
+	require.NoError(t, err)
+	require.Len(t, results.Results, 1)
+	assert.Equal(t, "build.sbt", results.Results[0].Source.Path)
+
+	got := make(map[string]models.PackageVulns, len(results.Results[0].Packages))
+	for _, pkg := range results.Results[0].Packages {
+		got[pkg.Package.Name] = pkg
+		require.NotEmpty(t, pkg.Locations, "expected locations for %s", pkg.Package.Name)
+		for _, loc := range pkg.Locations {
+			assert.Equal(t, string(models.LocationRoleManifest), loc.Block.Role, "pkg %s", pkg.Package.Name)
+		}
+	}
+
+	assert.Contains(t, got, "org.typelevel:cats-core_2.13")
+	assert.Contains(t, got, "org.scala-lang:scala-library")
+	// dependencyOverrides must survive java.ScopeVersionConstraints during DoScan.
+	overridePkg, ok := got["com.fasterxml.jackson.core:jackson-databind"]
+	require.True(t, ok, "expected sbt dependencyOverride to survive DoScan")
+	assert.Equal(t, "2.17.2", overridePkg.Package.Version)
+	assert.Equal(t, "true", overridePkg.Metadata[models.VersionConstraintMetadata])
+
+	// Meta-build, PomBuild, gitignored, and --exclude'd sub-roots must not be emitted.
+	assert.NotContains(t, got, "com.meta:meta-only-dep")
+	assert.NotContains(t, got, "com.pom:pom-only-dep")
+	assert.NotContains(t, got, "com.ignored:ignored-dep")
+	assert.NotContains(t, got, "com.excluded:excluded-dep")
+}
+
 func Test_filterIgnoredPackages_NoConfigReturnsAllPackages(t *testing.T) {
 	t.Parallel()
 

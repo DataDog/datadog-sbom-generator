@@ -1,0 +1,1393 @@
+
+[TestParseSbt_Snapshots/malformed_sbt_and_scala_files_degrade_gracefully - 1]
+[
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scala-lang:scala-library",
+    "version": "2.13.14",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 17,
+        "end": 26
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/malformed/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 17,
+        "end": 26
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/malformed/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.slf4j:slf4j-api",
+    "version": "2.0.16",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 24,
+        "end": 60
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/malformed/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 52,
+        "end": 60
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/malformed/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 38,
+        "end": 49
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/malformed/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 24,
+        "end": 35
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/malformed/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  }
+]
+---
+
+[TestParseSbt_Snapshots/multi-project_with_Dependencies.scala_catalog - 1]
+[
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.http4s:http4s-dsl_2.13",
+    "version": "0.23.27",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 11,
+        "end": 11
+      },
+      "column": {
+        "start": 5,
+        "end": 49
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 23,
+        "end": 32
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 11,
+        "end": 11
+      },
+      "column": {
+        "start": 21,
+        "end": 33
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 11,
+        "end": 11
+      },
+      "column": {
+        "start": 5,
+        "end": 17
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.http4s:http4s-ember-server_2.13",
+    "version": "0.23.27",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 12,
+        "end": 12
+      },
+      "column": {
+        "start": 5,
+        "end": 58
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 23,
+        "end": 32
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 12,
+        "end": 12
+      },
+      "column": {
+        "start": 21,
+        "end": 42
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 12,
+        "end": 12
+      },
+      "column": {
+        "start": 5,
+        "end": 17
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scala-lang:scala-library",
+    "version": "2.13.14",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 29,
+        "end": 38
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 29,
+        "end": 38
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scalatest:scalatest_2.13",
+    "version": "3.2.19",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "test"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 26,
+        "end": 48
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 52,
+        "end": 60
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 38,
+        "end": 49
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 19,
+        "end": 34
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.typelevel:cats-core_2.13",
+    "version": "2.12.0",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 10,
+        "end": 10
+      },
+      "column": {
+        "start": 28,
+        "end": 49
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 21,
+        "end": 29
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 37,
+        "end": 48
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 18,
+        "end": 33
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/multi-project/project/Dependencies.scala"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  }
+]
+---
+
+[TestParseSbt_Snapshots/pom-build_skipped_by_sbt-pom-reader_guard - 1]
+[]
+---
+
+[TestParseSbt_Snapshots/props-only_build_root_without_build.sbt - 1]
+[
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scala-lang:scala-library",
+    "version": "2.13.14",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 17,
+        "end": 26
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/props-only/deps.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 17,
+        "end": 26
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/props-only/deps.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.typelevel:cats-effect_2.13",
+    "version": "3.5.4",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 3,
+        "end": 3
+      },
+      "column": {
+        "start": 24,
+        "end": 66
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/props-only/deps.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 3,
+        "end": 3
+      },
+      "column": {
+        "start": 59,
+        "end": 66
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/props-only/deps.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 3,
+        "end": 3
+      },
+      "column": {
+        "start": 43,
+        "end": 56
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/props-only/deps.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 3,
+        "end": 3
+      },
+      "column": {
+        "start": 24,
+        "end": 39
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/props-only/deps.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  }
+]
+---
+
+[TestParseSbt_Snapshots/scala2_cross-version_scopes_exclusions_overrides_and_mima_ignored - 1]
+[
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "ch.qos.logback:logback-classic",
+    "version": "1.5.6",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "runtime"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 10,
+        "end": 10
+      },
+      "column": {
+        "start": 3,
+        "end": 59
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 10,
+        "end": 10
+      },
+      "column": {
+        "start": 42,
+        "end": 49
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 10,
+        "end": 10
+      },
+      "column": {
+        "start": 22,
+        "end": 39
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 10,
+        "end": 10
+      },
+      "column": {
+        "start": 3,
+        "end": 19
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "com.google.guava:guava",
+    "version": "33.0.0-jre",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 3,
+        "end": 46
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 34,
+        "end": 46
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 24,
+        "end": 31
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 3,
+        "end": 21
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "jakarta.servlet:jakarta.servlet-api",
+    "version": "6.0.0",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "provided"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 9,
+        "end": 9
+      },
+      "column": {
+        "start": 3,
+        "end": 65
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 9,
+        "end": 9
+      },
+      "column": {
+        "start": 47,
+        "end": 54
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 9,
+        "end": 9
+      },
+      "column": {
+        "start": 23,
+        "end": 44
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 9,
+        "end": 9
+      },
+      "column": {
+        "start": 3,
+        "end": 20
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.apache.httpcomponents:httpclient",
+    "version": "4.5.14",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 12,
+        "end": 14
+      },
+      "column": {
+        "start": 3,
+        "end": 55
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 12,
+        "end": 12
+      },
+      "column": {
+        "start": 49,
+        "end": 57
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 12,
+        "end": 12
+      },
+      "column": {
+        "start": 34,
+        "end": 46
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 12,
+        "end": 12
+      },
+      "column": {
+        "start": 4,
+        "end": 31
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true,
+    "exclusions": [
+      "commons-logging:commons-logging",
+      "log4j:*"
+    ]
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scala-lang:scala-library",
+    "version": "2.13.14",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 17,
+        "end": 26
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 17,
+        "end": 26
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scalameta:semanticdb-scalac_2.13.14",
+    "version": "4.9.9",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 3,
+        "end": 77
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 44,
+        "end": 51
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 22,
+        "end": 41
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 4,
+        "end": 19
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scalatest:scalatest_2.13",
+    "version": "3.2.19",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "test"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 3,
+        "end": 51
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 36,
+        "end": 44
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 22,
+        "end": 33
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 3,
+        "end": 18
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.slf4j:slf4j-api",
+    "version": "2.0.16",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "optional"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 11,
+        "end": 11
+      },
+      "column": {
+        "start": 3,
+        "end": 50
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 11,
+        "end": 11
+      },
+      "column": {
+        "start": 31,
+        "end": 39
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 11,
+        "end": 11
+      },
+      "column": {
+        "start": 17,
+        "end": 28
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 11,
+        "end": 11
+      },
+      "column": {
+        "start": 3,
+        "end": 14
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.typelevel:cats-core_2.13",
+    "version": "2.12.0",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 6,
+        "end": 6
+      },
+      "column": {
+        "start": 3,
+        "end": 44
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 6,
+        "end": 6
+      },
+      "column": {
+        "start": 36,
+        "end": 44
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 6,
+        "end": 6
+      },
+      "column": {
+        "start": 22,
+        "end": 33
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 6,
+        "end": 6
+      },
+      "column": {
+        "start": 3,
+        "end": 18
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "com.fasterxml.jackson.core:jackson-databind",
+    "version": "2.17.2",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 17,
+        "end": 17
+      },
+      "column": {
+        "start": 24,
+        "end": 84
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 17,
+        "end": 17
+      },
+      "column": {
+        "start": 76,
+        "end": 84
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 17,
+        "end": 17
+      },
+      "column": {
+        "start": 55,
+        "end": 73
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 17,
+        "end": 17
+      },
+      "column": {
+        "start": 24,
+        "end": 52
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isVersionConstraint": true
+  }
+]
+---
+
+[TestParseSbt_Snapshots/scala3_and_sbt2_indentation_syntax_cross-platform_and_autoScalaLibrary_false - 1]
+[
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "com.example:legacy-lib_2.13",
+    "version": "1.2.0",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 7,
+        "end": 80
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 40,
+        "end": 47
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 25,
+        "end": 37
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 8,
+        "end": 21
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "io.circe:circe-core_3",
+    "version": "0.14.9",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 6,
+        "end": 6
+      },
+      "column": {
+        "start": 30,
+        "end": 71
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/project/Shared.scala"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 22,
+        "end": 30
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/project/Shared.scala"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 6,
+        "end": 6
+      },
+      "column": {
+        "start": 44,
+        "end": 56
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/project/Shared.scala"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 6,
+        "end": 6
+      },
+      "column": {
+        "start": 30,
+        "end": 40
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/project/Shared.scala"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scala-js:scalajs-dom_sjs1_3",
+    "version": "2.8.0",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 24,
+        "end": 24
+      },
+      "column": {
+        "start": 28,
+        "end": 70
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 24,
+        "end": 24
+      },
+      "column": {
+        "start": 63,
+        "end": 70
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 24,
+        "end": 24
+      },
+      "column": {
+        "start": 47,
+        "end": 60
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 24,
+        "end": 24
+      },
+      "column": {
+        "start": 28,
+        "end": 42
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scala-lang:scala3-library_3",
+    "version": "3.3.3",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 29,
+        "end": 36
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 29,
+        "end": 36
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.slf4j:slf4j-api",
+    "version": "2.0.16",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 15,
+        "end": 15
+      },
+      "column": {
+        "start": 28,
+        "end": 64
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 15,
+        "end": 15
+      },
+      "column": {
+        "start": 56,
+        "end": 64
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 15,
+        "end": 15
+      },
+      "column": {
+        "start": 42,
+        "end": 53
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 15,
+        "end": 15
+      },
+      "column": {
+        "start": 28,
+        "end": 39
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.typelevel:kittens_3",
+    "version": "3.3.0",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 21,
+        "end": 21
+      },
+      "column": {
+        "start": 28,
+        "end": 67
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 21,
+        "end": 21
+      },
+      "column": {
+        "start": 60,
+        "end": 67
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 21,
+        "end": 21
+      },
+      "column": {
+        "start": 48,
+        "end": 57
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 21,
+        "end": 21
+      },
+      "column": {
+        "start": 28,
+        "end": 43
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.typelevel:kittens_sjs1_3",
+    "version": "3.3.0",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 21,
+        "end": 21
+      },
+      "column": {
+        "start": 28,
+        "end": 67
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 21,
+        "end": 21
+      },
+      "column": {
+        "start": 60,
+        "end": 67
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 21,
+        "end": 21
+      },
+      "column": {
+        "start": 48,
+        "end": 57
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 21,
+        "end": 21
+      },
+      "column": {
+        "start": 28,
+        "end": 43
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/scala3-sbt2/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  }
+]
+---
