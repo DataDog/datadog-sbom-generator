@@ -615,16 +615,9 @@ func TestParseArtifactID(t *testing.T) {
 func TestGetBuildFileTrees_SbtMetaBuildOccurrenceSkipped(t *testing.T) {
 	t.Parallel()
 
+	// Meta-build occurrences appear before their enclosing root occurrences to
+	// verify filtering does not depend on component ordering.
 	sbom := makeSBOM([]cyclonedx.Component{
-		componentWithOccurrences("org.typelevel:cats-core_2.13", "2.12.0",
-			makeLocation("build.sbt", "manifest"),
-		),
-		componentWithOccurrences("io.circe:circe-core_3", "0.14.9",
-			makeLocation("services/api/build.sbt", "manifest"),
-		),
-		componentWithOccurrences("org.slf4j:slf4j-api", "2.0.16",
-			makeLocation("my-project/build.sbt", "manifest"),
-		),
 		componentWithOccurrences("com.meta:root-meta", "1.0.0",
 			makeLocation("project/build.sbt", "manifest"),
 		),
@@ -634,34 +627,85 @@ func TestGetBuildFileTrees_SbtMetaBuildOccurrenceSkipped(t *testing.T) {
 		componentWithOccurrences("com.meta:win-meta", "1.0.0",
 			makeLocation(`win\project\build.sbt`, "manifest"),
 		),
+		componentWithOccurrences("com.meta:scala-only-meta", "1.0.0",
+			makeLocation("scala-only/project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("org.typelevel:cats-core_2.13", "2.12.0",
+			makeLocation("build.sbt", "manifest"),
+		),
+		componentWithOccurrences("io.circe:circe-core_3", "0.14.9",
+			makeLocation("services/api/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.win:root-lib", "1.0.0",
+			makeLocation(`win\build.sbt`, "manifest"),
+		),
+		componentWithOccurrences("com.scalaonly:core", "1.0.0",
+			makeLocation("scala-only/project/Dependencies.scala", "manifest"),
+		),
+		componentWithOccurrences("org.slf4j:slf4j-api", "2.0.16",
+			makeLocation("my-project/build.sbt", "manifest"),
+		),
+		// Standalone sbt root in a directory named "project" (no enclosing services/build.sbt),
+		// with its own meta-build in services/project/project/build.sbt.
+		componentWithOccurrences("com.standalone:meta", "1.0.0",
+			makeLocation("services/project/project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.standalone:app", "1.0.0",
+			makeLocation("services/project/build.sbt", "manifest"),
+		),
 	})
 
 	filtered := GetBuildFileTrees(sbom, FileTypeBuildSbt)
-	if len(filtered) != 3 {
-		t.Fatalf("expected 3 build.sbt entries, got %d: %v", len(filtered), filtered)
+	wantFiltered := []string{
+		"build.sbt",
+		"services/api/build.sbt",
+		"my-project/build.sbt",
+		"services/project/build.sbt",
 	}
-	for _, want := range []string{"build.sbt", "services/api/build.sbt", "my-project/build.sbt"} {
+	for _, want := range wantFiltered {
 		bf := BuildFile{FileType: FileTypeBuildSbt, FilePath: want}
 		if _, ok := filtered[bf]; !ok {
 			t.Errorf("expected %+v in filtered result: %v", bf, filtered)
+		}
+	}
+	for bf := range filtered {
+		switch bf.FilePath {
+		case "project/build.sbt", "services/api/project/build.sbt", `win\project\build.sbt`,
+			"scala-only/project/build.sbt", "services/project/project/build.sbt":
+			t.Errorf("unexpected sbt meta-build file in filtered result: %+v", bf)
 		}
 	}
 
 	unfiltered := GetBuildFileTrees(sbom)
 	for bf := range unfiltered {
 		switch bf.FilePath {
-		case "project/build.sbt", "services/api/project/build.sbt", `win\project\build.sbt`:
+		case "project/build.sbt", "services/api/project/build.sbt", `win\project\build.sbt`,
+			"scala-only/project/build.sbt", "services/project/project/build.sbt":
 			t.Errorf("unexpected sbt meta-build file in unfiltered result: %+v", bf)
 		}
 	}
 
-	// An explicit file-type component (emitted only for genuine standalone build roots)
-	// is still collected even if its directory is named "project".
-	standaloneSBOM := makeSBOM([]cyclonedx.Component{
+	// A standalone project/build.sbt with manifest occurrence only (no ComponentTypeFile,
+	// no enclosing sbt root) must be preserved.
+	standaloneOccSBOM := makeSBOM([]cyclonedx.Component{
+		componentWithOccurrences("org.typelevel:cats-core_2.13", "2.12.0",
+			makeLocation("project/build.sbt", "manifest"),
+		),
+	})
+	standaloneOcc := GetBuildFileTrees(standaloneOccSBOM, FileTypeBuildSbt)
+	if len(standaloneOcc) != 1 {
+		t.Fatalf("expected 1 standalone project/build.sbt entry, got %d: %v", len(standaloneOcc), standaloneOcc)
+	}
+	if _, ok := standaloneOcc[BuildFile{FileType: FileTypeBuildSbt, FilePath: "project/build.sbt"}]; !ok {
+		t.Errorf("expected standalone occurrence project/build.sbt in result: %v", standaloneOcc)
+	}
+
+	// An explicit file-type component is also preserved.
+	standaloneFileSBOM := makeSBOM([]cyclonedx.Component{
 		fileTypeComponent("project/build.sbt"),
 	})
-	standalone := GetBuildFileTrees(standaloneSBOM, FileTypeBuildSbt)
-	if _, ok := standalone[BuildFile{FileType: FileTypeBuildSbt, FilePath: "project/build.sbt"}]; !ok {
-		t.Errorf("expected standalone file-type component project/build.sbt in result: %v", standalone)
+	standaloneFile := GetBuildFileTrees(standaloneFileSBOM, FileTypeBuildSbt)
+	if _, ok := standaloneFile[BuildFile{FileType: FileTypeBuildSbt, FilePath: "project/build.sbt"}]; !ok {
+		t.Errorf("expected standalone file-type component project/build.sbt in result: %v", standaloneFile)
 	}
 }

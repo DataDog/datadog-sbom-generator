@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/CycloneDX/cyclonedx-go"
@@ -58,16 +59,48 @@ func fileTypeFromBasename(basename string) FileType {
 	return FileType(basename)
 }
 
-// isSbtMetaBuildFile reports whether filePath is an sbt meta-build build.sbt
-// inside a project/ directory (e.g. "project/build.sbt" or "app/project/build.sbt").
-func isSbtMetaBuildFile(filePath string) bool {
+func isSbtProjectDir(dir string) bool {
+	return dir == "project" || strings.HasSuffix(dir, "/project")
+}
+
+// sbtMetaBuildParentDir returns the enclosing directory if filePath is a
+// candidate sbt meta-build build.sbt inside a project/ directory (e.g.
+// "project/build.sbt" -> ".", "app/project/build.sbt" -> "app").
+func sbtMetaBuildParentDir(filePath string) (string, bool) {
 	slashed := path.Clean(strings.ReplaceAll(filePath, "\\", "/"))
 	if path.Base(slashed) != string(FileTypeBuildSbt) {
-		return false
+		return "", false
 	}
 	dir := path.Dir(slashed)
+	if !isSbtProjectDir(dir) {
+		return "", false
+	}
 
-	return dir == "project" || strings.HasSuffix(dir, "/project")
+	return path.Dir(dir), true
+}
+
+// recordSbtRootDir records the sbt build root directory implied by filePath,
+// if any (a *.sbt file in its own directory, or a project/*.scala /
+// project/build.properties file belonging to the enclosing directory).
+func recordSbtRootDir(filePath string, roots map[string]struct{}) {
+	slashed := path.Clean(strings.ReplaceAll(filePath, "\\", "/"))
+	base := path.Base(slashed)
+	dir := path.Dir(slashed)
+
+	switch {
+	case strings.HasSuffix(base, ".sbt"):
+		roots[dir] = struct{}{}
+	case isSbtProjectDir(dir) && (strings.HasSuffix(base, ".scala") || base == "build.properties"):
+		roots[path.Dir(dir)] = struct{}{}
+	}
+}
+
+func slashPathDepth(p string) int {
+	if p == "." || p == "/" {
+		return 0
+	}
+
+	return strings.Count(p, "/") + 1
 }
 
 // addBuildFile adds a build file identified by filePath to the grouped map if it
@@ -141,6 +174,13 @@ func GetBuildFileTrees(sbom []byte, filters ...FileType) map[BuildFile]BuildFile
 	// dependency targets in the second pass below.
 	fileComponentPaths := make(map[string]struct{})
 
+	type sbtMetaCandidate struct {
+		filePath  string
+		parentDir string
+	}
+	sbtRootDirs := make(map[string]struct{})
+	var sbtMetaCandidates []sbtMetaCandidate
+
 	for _, comp := range *bom.Components {
 		// File-type components (produced by ExtractArtifactIds) represent
 		// build/manifest files directly. Their BOMRef is the filename relative to
@@ -149,6 +189,7 @@ func GetBuildFileTrees(sbom []byte, filters ...FileType) map[BuildFile]BuildFile
 		if comp.Type == cyclonedx.ComponentTypeFile && comp.BOMRef != "" {
 			fileComponentPaths[comp.BOMRef] = struct{}{}
 			addBuildFile(comp.BOMRef, filterSet, seen, grouped)
+			recordSbtRootDir(comp.BOMRef, sbtRootDirs)
 		}
 
 		if comp.Evidence == nil || comp.Evidence.Occurrences == nil {
@@ -160,12 +201,34 @@ func GetBuildFileTrees(sbom []byte, filters ...FileType) map[BuildFile]BuildFile
 				continue
 			}
 
-			if loc.Block.Role != "manifest" || loc.Block.FileName == "" || isSbtMetaBuildFile(loc.Block.FileName) {
+			if loc.Block.Role != "manifest" || loc.Block.FileName == "" {
+				continue
+			}
+			if parentDir, isMetaCandidate := sbtMetaBuildParentDir(loc.Block.FileName); isMetaCandidate {
+				sbtMetaCandidates = append(sbtMetaCandidates, sbtMetaCandidate{
+					filePath:  loc.Block.FileName,
+					parentDir: parentDir,
+				})
+
 				continue
 			}
 
+			recordSbtRootDir(loc.Block.FileName, sbtRootDirs)
 			addBuildFile(loc.Block.FileName, filterSet, seen, grouped)
 		}
+	}
+
+	// Keep candidate project/build.sbt occurrences only when no enclosing sbt
+	// build root exists (preserving standalone roots in directories named "project").
+	sort.Slice(sbtMetaCandidates, func(i, j int) bool {
+		return slashPathDepth(sbtMetaCandidates[i].parentDir) < slashPathDepth(sbtMetaCandidates[j].parentDir)
+	})
+	for _, cand := range sbtMetaCandidates {
+		if _, hasEnclosingRoot := sbtRootDirs[cand.parentDir]; hasEnclosingRoot {
+			continue
+		}
+		recordSbtRootDir(cand.filePath, sbtRootDirs)
+		addBuildFile(cand.filePath, filterSet, seen, grouped)
 	}
 
 	// Build the ProcessorContext from the SBOM dependencies section.
