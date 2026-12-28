@@ -14,42 +14,44 @@ import (
 )
 
 type extractedDep struct {
-	org          string
-	rawArtifact  string
-	operator     string
-	crossVersion crossVersionKind
-	name         string
-	version      string
-	versionRange string
-	depGroups    []string
-	exclusions   []string
-	blockLoc     models.FilePosition
-	namespaceLoc *models.FilePosition
-	nameLoc      *models.FilePosition
-	versionLoc   *models.FilePosition
-	isConstraint bool
-	intransitive bool
-	seq          int
+	org              string
+	rawArtifact      string
+	operator         string
+	crossVersion     crossVersionKind
+	name             string
+	version          string
+	versionRange     string
+	depGroups        []string
+	exclusions       []string
+	blockLoc         models.FilePosition
+	namespaceLoc     *models.FilePosition
+	nameLoc          *models.FilePosition
+	versionLoc       *models.FilePosition
+	isConstraint     bool
+	intransitive     bool
+	isCompilerPlugin bool
+	seq              int
 }
 
 type parsedModule struct {
-	org          string
-	orgFile      *ParsedFile
-	orgNode      *treesitter.Node
-	artifact     string
-	artifactFile *ParsedFile
-	artifactNode *treesitter.Node
-	operator     string
-	version      string
-	versionFile  *ParsedFile
-	versionNode  *treesitter.Node
-	hasVersion   bool
-	crossVersion crossVersionKind
-	hasScope     bool
-	depGroups    []string
-	exclusions   []string
-	intransitive bool
-	skipped      bool
+	org              string
+	orgFile          *ParsedFile
+	orgNode          *treesitter.Node
+	artifact         string
+	artifactFile     *ParsedFile
+	artifactNode     *treesitter.Node
+	operator         string
+	version          string
+	versionFile      *ParsedFile
+	versionNode      *treesitter.Node
+	hasVersion       bool
+	crossVersion     crossVersionKind
+	hasScope         bool
+	depGroups        []string
+	exclusions       []string
+	intransitive     bool
+	isCompilerPlugin bool
+	skipped          bool
 }
 
 type peeledModifier struct {
@@ -154,7 +156,189 @@ func (d *depExtractor) extractAll() []extractor.PackageDetails {
 		d.warnAt(ref.File, ref.Node, "skipping dependency setting with unresolvable scope")
 	}
 
+	all = append(all, d.extractProjectSbtDeps()...)
+
 	return deduplicateAndBuildPackages(all)
+}
+
+func (d *depExtractor) extractProjectSbtDeps() []extractedDep {
+	if len(d.build.ProjectSbtFiles) == 0 {
+		return nil
+	}
+
+	pluginSuffix, metaScalaVersion, knownSbtVersion := d.build.Root.BuildProperties.PluginCrossSuffix()
+	warnedUnknownSbt := false
+	warnUnknownSbt := func(pf *ParsedFile, node *treesitter.Node) {
+		if knownSbtVersion || warnedUnknownSbt {
+			return
+		}
+		warnedUnknownSbt = true
+		if d.build.Root.BuildProperties.HasSbtVersion() {
+			d.warnAt(pf, node, "unrecognized sbt.version %q in project/build.properties; defaulting sbt plugin cross-version suffix to %s", d.build.Root.BuildProperties.SbtVersion, pluginSuffix)
+		} else {
+			d.warnAt(pf, node, "missing project/build.properties; defaulting sbt plugin cross-version suffix to %s", pluginSuffix)
+		}
+	}
+
+	ctx := targetEvalCtx{
+		eval:         d.eval.WithScopedScalaVersions(metaScalaVersion, metaScalaVersion, metaScalaVersion),
+		scalaVersion: metaScalaVersion,
+		platform:     PlatformJVM,
+		isSbt2:       d.isSbt2,
+	}
+
+	var depsBuckets configBuckets
+	var ignoredOverrides configBuckets
+
+	for _, pf := range d.build.ProjectSbtFiles {
+		root := pf.RootNode()
+		if root == nil {
+			continue
+		}
+		for i := range root.NamedChildCount() {
+			settings := d.expandProjectSbtSettings(ExprRef{Node: root.NamedChild(i), File: pf, Scope: ""}, 0, make(map[syntaxNodeKey]bool))
+			for _, ref := range settings {
+				node := unwrapExpr(ref.Node)
+				if node == nil || node.HasError() {
+					continue
+				}
+				switch node.Kind() {
+				case "call_expression":
+					fn := node.ChildByFieldName("function")
+					switch {
+					case hasPathSuffix(fn, ref.File.Source, "addSbtPlugin"):
+						if dep, ok := d.parseAddSbtPlugin(ref, node, ctx, pluginSuffix, warnUnknownSbt); ok {
+							depsBuckets.stamp(&dep)
+							dst := depsBuckets.bucket("")
+							*dst = append(*dst, dep)
+						}
+					case hasPathSuffix(fn, ref.File.Source, "addCompilerPlugin"):
+						prevSeq := depsBuckets.nextSeq
+						d.processAddCompilerPlugin(ref, node, ctx, &depsBuckets)
+						if !knownSbtVersion && !warnedUnknownSbt && hasNewCrossVersionDep(&depsBuckets, prevSeq) {
+							warnUnknownSbt(ref.File, node)
+						}
+					}
+				case "infix_expression":
+					info, ok := d.idx.parseSettingKeyInfo(ref.File, ref.Scope, node.ChildByFieldName("left"))
+					if !ok || info.key != "libraryDependencies" {
+						continue
+					}
+					prevSeq := depsBuckets.nextSeq
+					d.processSetting(ref, ctx, &depsBuckets, &ignoredOverrides)
+					if !knownSbtVersion && !warnedUnknownSbt && hasNewCrossVersionDep(&depsBuckets, prevSeq) {
+						warnUnknownSbt(ref.File, node)
+					}
+				}
+			}
+		}
+	}
+
+	deps := depsBuckets.flatten()
+	for i := range deps {
+		if !knownSbtVersion && !warnedUnknownSbt && depUsesCrossVersion(deps[i]) {
+			warnUnknownSbt(d.build.ProjectSbtFiles[0], nil)
+		}
+		deps[i].depGroups = []string{string(models.DepGroupBuild)}
+	}
+
+	return deps
+}
+
+func (d *depExtractor) expandProjectSbtSettings(expr ExprRef, depth int, visitingNodes map[syntaxNodeKey]bool) []ExprRef {
+	if depth >= maxEvalDepth {
+		return nil
+	}
+	expanded := d.idx.ExpandSettings(expr)
+	var out []ExprRef
+	for _, item := range expanded {
+		node := unwrapExpr(item.Node)
+		if node == nil || node.HasError() {
+			continue
+		}
+		if node.Kind() == "call_expression" && hasPathSuffix(node.ChildByFieldName("function"), item.File.Source, "inThisBuild") {
+			nodeKey := makeSyntaxNodeKey(item.File, node)
+			if visitingNodes[nodeKey] {
+				continue
+			}
+			visitingNodes[nodeKey] = true
+			for _, arg := range collectCallArgs(node.ChildByFieldName("arguments")) {
+				out = append(out, d.expandProjectSbtSettings(ExprRef{Node: arg, File: item.File, Scope: item.Scope}, depth+1, visitingNodes)...)
+			}
+			delete(visitingNodes, nodeKey)
+
+			continue
+		}
+		out = append(out, item)
+	}
+
+	return out
+}
+
+func (d *depExtractor) parseAddSbtPlugin(
+	ref ExprRef,
+	node *treesitter.Node,
+	ctx targetEvalCtx,
+	pluginSuffix string,
+	warnUnknownSbt func(*ParsedFile, *treesitter.Node),
+) (extractedDep, bool) {
+	args := collectCallArgs(node.ChildByFieldName("arguments"))
+	if len(args) != 1 {
+		d.warnAt(ref.File, node, "skipping unresolvable addSbtPlugin expression")
+		return extractedDep{}, false
+	}
+	pm, ok := d.parseModuleExpr(ref.withNode(args[0]), ctx, 0, make(map[*Binding]bool))
+	if pm.skipped {
+		return extractedDep{}, false
+	}
+	if !ok || !pm.hasVersion || pm.org == "" || pm.artifact == "" || pm.version == "" {
+		d.warnAt(ref.File, node, "skipping unresolvable addSbtPlugin expression")
+		return extractedDep{}, false
+	}
+
+	warnUnknownSbt(ref.File, node)
+
+	version, versionRange := pm.version, ""
+	if isIvyDynamicVersion(pm.version) {
+		version, versionRange = "", pm.version
+	}
+	resolvedArtifact := pm.artifact + pluginSuffix
+
+	return extractedDep{
+		org:          pm.org,
+		rawArtifact:  resolvedArtifact,
+		operator:     "%",
+		name:         pm.org + ":" + resolvedArtifact,
+		version:      version,
+		versionRange: versionRange,
+		depGroups:    []string{string(models.DepGroupBuild)},
+		exclusions:   pm.exclusions,
+		blockLoc:     nodeFilePosition(ref.File, node),
+		namespaceLoc: nodeFilePositionPtr(pm.orgFile, pm.orgNode),
+		nameLoc:      nodeFilePositionPtr(pm.artifactFile, pm.artifactNode),
+		versionLoc:   nodeFilePositionPtr(pm.versionFile, pm.versionNode),
+		intransitive: pm.intransitive,
+	}, true
+}
+
+func depUsesCrossVersion(dep extractedDep) bool {
+	if dep.crossVersion == crossVersionDisabled {
+		return false
+	}
+
+	return dep.operator == "%%" || dep.operator == "%%%" || dep.crossVersion != crossVersionDefault
+}
+
+func hasNewCrossVersionDep(buckets *configBuckets, prevSeq int) bool {
+	for _, key := range buckets.order {
+		for _, dep := range *buckets.entries[key] {
+			if dep.seq > prevSeq && depUsesCrossVersion(dep) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 type configBuckets struct {
@@ -303,7 +487,17 @@ func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *conf
 		return
 	}
 	node := unwrapExpr(ref.Node)
-	if node == nil || node.HasError() || node.Kind() != "infix_expression" {
+	if node == nil || node.HasError() {
+		return
+	}
+	if node.Kind() == "call_expression" {
+		if hasPathSuffix(node.ChildByFieldName("function"), ref.File.Source, "addCompilerPlugin") {
+			d.processAddCompilerPlugin(ref, node, ctx, deps)
+		}
+
+		return
+	}
+	if node.Kind() != "infix_expression" {
 		return
 	}
 	opNode := node.ChildByFieldName("operator")
@@ -533,11 +727,15 @@ func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCt
 						dep.exclusions = append(dep.exclusions, excl)
 					}
 				}
-				if hasScope {
+				if hasScope && !dep.isCompilerPlugin {
 					dep.depGroups = append([]string(nil), extraGroups...)
 				}
 				if extraCV != crossVersionDefault {
-					if resolvedArt, ok := resolveArtifactName(dep.rawArtifact, dep.operator, extraCV, ctx.scalaVersion, ctx.platform, ctx.isSbt2); ok {
+					platform := ctx.platform
+					if dep.isCompilerPlugin {
+						platform = PlatformJVM
+					}
+					if resolvedArt, ok := resolveArtifactName(dep.rawArtifact, dep.operator, extraCV, ctx.scalaVersion, platform, ctx.isSbt2); ok {
 						dep.crossVersion = extraCV
 						dep.name = dep.org + ":" + resolvedArt
 					}
@@ -570,6 +768,31 @@ func (d *depExtractor) applyMapModifierTransform(fnRef ExprRef, ctx targetEvalCt
 	return false
 }
 
+func (d *depExtractor) processAddCompilerPlugin(ref ExprRef, node *treesitter.Node, ctx targetEvalCtx, deps *configBuckets) {
+	args := collectCallArgs(node.ChildByFieldName("arguments"))
+	if len(args) != 1 {
+		d.warnAt(ref.File, node, "skipping unresolvable addCompilerPlugin expression")
+		return
+	}
+	pm, ok := d.parseModuleExpr(ref.withNode(args[0]), ctx, 0, make(map[*Binding]bool))
+	if pm.skipped {
+		return
+	}
+	if !ok || !pm.hasVersion || pm.org == "" || pm.artifact == "" || pm.version == "" {
+		d.warnAt(ref.File, node, "skipping unresolvable addCompilerPlugin expression")
+		return
+	}
+	pm.isCompilerPlugin = true
+	pm.hasScope = true
+	pm.depGroups = []string{string(models.DepGroupBuild)}
+
+	if dep, ok := d.resolveParsedModule(pm, ref.File, node, ctx, nil, false); ok {
+		deps.stamp(&dep)
+		dst := deps.bucket("")
+		*dst = append(*dst, dep)
+	}
+}
+
 func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaultGroups []string, isConstraint bool) (extractedDep, bool) {
 	if ref.File == nil || ref.Node == nil {
 		return extractedDep{}, false
@@ -583,17 +806,41 @@ func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaul
 		return extractedDep{}, false
 	}
 
-	resolvedArtifact, ok := resolveArtifactName(pm.artifact, pm.operator, pm.crossVersion, ctx.scalaVersion, ctx.platform, ctx.isSbt2)
+	blockNode := unwrapExpr(ref.Node)
+	if blockNode == nil {
+		blockNode = ref.Node
+	}
+
+	return d.resolveParsedModule(pm, ref.File, blockNode, ctx, defaultGroups, isConstraint)
+}
+
+func (d *depExtractor) resolveParsedModule(
+	pm parsedModule,
+	blockFile *ParsedFile,
+	blockNode *treesitter.Node,
+	ctx targetEvalCtx,
+	defaultGroups []string,
+	isConstraint bool,
+) (extractedDep, bool) {
+	platform := ctx.platform
+	if pm.isCompilerPlugin {
+		platform = PlatformJVM
+	}
+
+	resolvedArtifact, ok := resolveArtifactName(pm.artifact, pm.operator, pm.crossVersion, ctx.scalaVersion, platform, ctx.isSbt2)
 	if !ok {
-		d.warnAt(ref.File, ref.Node, "skipping cross-versioned dependency %s:%s because scalaVersion could not be resolved", pm.org, pm.artifact)
+		d.warnAt(blockFile, blockNode, "skipping cross-versioned dependency %s:%s because scalaVersion could not be resolved", pm.org, pm.artifact)
 		return extractedDep{}, false
 	}
 
 	var depGroups []string
 	if !isConstraint {
-		if pm.hasScope {
+		switch {
+		case pm.isCompilerPlugin:
+			depGroups = []string{string(models.DepGroupBuild)}
+		case pm.hasScope:
 			depGroups = pm.depGroups
-		} else if len(defaultGroups) > 0 {
+		case len(defaultGroups) > 0:
 			depGroups = append([]string(nil), defaultGroups...)
 		}
 	}
@@ -603,27 +850,23 @@ func (d *depExtractor) parseAndResolveDep(ref ExprRef, ctx targetEvalCtx, defaul
 		version, versionRange = "", pm.version
 	}
 
-	blockNode := unwrapExpr(ref.Node)
-	if blockNode == nil {
-		blockNode = ref.Node
-	}
-
 	return extractedDep{
-		org:          pm.org,
-		rawArtifact:  pm.artifact,
-		operator:     pm.operator,
-		crossVersion: pm.crossVersion,
-		name:         pm.org + ":" + resolvedArtifact,
-		version:      version,
-		versionRange: versionRange,
-		depGroups:    depGroups,
-		exclusions:   pm.exclusions,
-		blockLoc:     nodeFilePosition(ref.File, blockNode),
-		namespaceLoc: nodeFilePositionPtr(pm.orgFile, pm.orgNode),
-		nameLoc:      nodeFilePositionPtr(pm.artifactFile, pm.artifactNode),
-		versionLoc:   nodeFilePositionPtr(pm.versionFile, pm.versionNode),
-		isConstraint: isConstraint,
-		intransitive: pm.intransitive,
+		org:              pm.org,
+		rawArtifact:      pm.artifact,
+		operator:         pm.operator,
+		crossVersion:     pm.crossVersion,
+		name:             pm.org + ":" + resolvedArtifact,
+		version:          version,
+		versionRange:     versionRange,
+		depGroups:        depGroups,
+		exclusions:       pm.exclusions,
+		blockLoc:         nodeFilePosition(blockFile, blockNode),
+		namespaceLoc:     nodeFilePositionPtr(pm.orgFile, pm.orgNode),
+		nameLoc:          nodeFilePositionPtr(pm.artifactFile, pm.artifactNode),
+		versionLoc:       nodeFilePositionPtr(pm.versionFile, pm.versionNode),
+		isConstraint:     isConstraint,
+		intransitive:     pm.intransitive,
+		isCompilerPlugin: pm.isCompilerPlugin,
 	}, true
 }
 
@@ -641,7 +884,19 @@ func (d *depExtractor) parseModuleExpr(ref ExprRef, ctx targetEvalCtx, depth int
 	case "call_expression":
 		fn := node.ChildByFieldName("function")
 		if hasPathSuffix(fn, src, "compilerPlugin") {
-			return parsedModule{skipped: true}, false
+			args := collectCallArgs(node.ChildByFieldName("arguments"))
+			if len(args) != 1 {
+				return parsedModule{}, false
+			}
+			pm, ok := d.parseModuleExpr(ref.withNode(args[0]), ctx, depth+1, visiting)
+			if !ok || pm.skipped {
+				return pm, ok
+			}
+			pm.isCompilerPlugin = true
+			pm.hasScope = true
+			pm.depGroups = []string{string(models.DepGroupBuild)}
+
+			return pm, true
 		}
 		if inner, ok := unwrapDefSetting(node, src); ok {
 			return d.parseModuleExpr(ref.withNode(inner), ctx, depth+1, visiting)

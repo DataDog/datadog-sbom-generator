@@ -439,15 +439,21 @@ func Test_DoScan_SbtBuildRoots(t *testing.T) {
 
 	writeFile(".gitignore", "ignored-app/\n")
 
-	// Main sbt build root (build.sbt + project/build.properties + project/Dependencies.scala + nested meta-build).
+	// Main sbt build root (build.sbt + project/build.properties + project/Dependencies.scala + meta-build + meta-meta build).
 	writeFile("project/build.properties", "sbt.version=1.10.7\n")
 	writeFile("project/Dependencies.scala", `
 object Dependencies {
   val catsCore = "org.typelevel" %% "cats-core" % "2.12.0"
 }
 `)
+	writeFile("project/plugins.sbt", `
+addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.0")
+`)
 	writeFile("project/build.sbt", `
 libraryDependencies += "com.meta" % "meta-only-dep" % "1.0.0"
+`)
+	writeFile("project/project/build.sbt", `
+libraryDependencies += "com.metameta" % "meta-meta-dep" % "1.0.0"
 `)
 	writeFile("build.sbt", `
 scalaVersion := "2.13.14"
@@ -501,8 +507,23 @@ libraryDependencies += "com.excluded" % "excluded-dep" % "1.0.0"
 	assert.Equal(t, "2.17.2", overridePkg.Package.Version)
 	assert.Equal(t, "true", overridePkg.Metadata[models.VersionConstraintMetadata])
 
-	// Meta-build, PomBuild, gitignored, and --exclude'd sub-roots must not be emitted.
-	assert.NotContains(t, got, "com.meta:meta-only-dep")
+	// Meta-build plugins and build-time libraryDependencies are reported under root build.sbt as dev dependencies.
+	assemblyPkg, ok := got["com.eed3si9n:sbt-assembly_2.12_1.0"]
+	require.True(t, ok, "expected sbt build plugin from project/plugins.sbt")
+	assert.Equal(t, "2.3.0", assemblyPkg.Package.Version)
+	assert.Equal(t, "true", assemblyPkg.Metadata[models.IsDevDependencyMetadata])
+	assert.Equal(t, "true", assemblyPkg.Metadata[models.IsDirectDependencyMetadata])
+	assert.Equal(t, "true", assemblyPkg.Metadata[models.RequiresTransitiveEnrichmentMetadata])
+	assert.Equal(t, "project/plugins.sbt", assemblyPkg.Locations[0].Block.Filename)
+
+	metaPkg, ok := got["com.meta:meta-only-dep"]
+	require.True(t, ok, "expected build-time libraryDependency from project/build.sbt")
+	assert.Equal(t, "1.0.0", metaPkg.Package.Version)
+	assert.Equal(t, "true", metaPkg.Metadata[models.IsDevDependencyMetadata])
+	assert.Equal(t, "project/build.sbt", metaPkg.Locations[0].Block.Filename)
+
+	// Meta-meta builds (project/project/), PomBuild, gitignored, and --exclude'd sub-roots must not be emitted.
+	assert.NotContains(t, got, "com.metameta:meta-meta-dep")
 	assert.NotContains(t, got, "com.pom:pom-only-dep")
 	assert.NotContains(t, got, "com.ignored:ignored-dep")
 	assert.NotContains(t, got, "com.excluded:excluded-dep")

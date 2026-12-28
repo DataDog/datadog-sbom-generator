@@ -192,7 +192,7 @@ lazy val explicitMismatch = (project in file("explicit-mismatch")).settings(
 		assert.True(t, s3Pkg.RequiresTransitiveEnrichment)
 	})
 
-	t.Run("ignores mimaPreviousArtifacts, addSbtPlugin, compilerPlugin, and comments silently", func(t *testing.T) {
+	t.Run("ignores mimaPreviousArtifacts, root addSbtPlugin, and comments silently while extracting compiler plugins", func(t *testing.T) {
 		t.Parallel()
 
 		build := parseTestBuild(t, nil, map[string]string{
@@ -216,9 +216,22 @@ libraryDependencies ++= Seq(
 		rep := &recordingReporter{}
 		pkgs := scala.ExtractDependencies(build, rep)
 		assert.Empty(t, rep.warnings)
-		require.Len(t, pkgs, 1)
-		assert.Equal(t, "org.typelevel:cats-core_2.13", pkgs[0].Name)
-		assert.Equal(t, "2.12.0", pkgs[0].Version)
+		require.Len(t, pkgs, 3)
+
+		cats, ok := findPkg(pkgs, "org.typelevel:cats-core_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.12.0", cats.Version)
+		assert.Empty(t, cats.DepGroups)
+
+		bmf, ok := findPkg(pkgs, "com.olegpy:better-monadic-for_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, "0.3.1", bmf.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, bmf.DepGroups)
+
+		kp, ok := findPkg(pkgs, "org.typelevel:kind-projector_2.13.14", false)
+		require.True(t, ok)
+		assert.Equal(t, "0.13.3", kp.Version)
+		assert.Equal(t, []string{string(models.DepGroupBuild)}, kp.DepGroups)
 	})
 }
 
