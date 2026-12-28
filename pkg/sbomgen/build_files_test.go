@@ -611,3 +611,57 @@ func TestParseArtifactID(t *testing.T) {
 		})
 	}
 }
+
+func TestGetBuildFileTrees_SbtMetaBuildOccurrenceSkipped(t *testing.T) {
+	t.Parallel()
+
+	sbom := makeSBOM([]cyclonedx.Component{
+		componentWithOccurrences("org.typelevel:cats-core_2.13", "2.12.0",
+			makeLocation("build.sbt", "manifest"),
+		),
+		componentWithOccurrences("io.circe:circe-core_3", "0.14.9",
+			makeLocation("services/api/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("org.slf4j:slf4j-api", "2.0.16",
+			makeLocation("my-project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.meta:root-meta", "1.0.0",
+			makeLocation("project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.meta:nested-meta", "1.0.0",
+			makeLocation("services/api/project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.meta:win-meta", "1.0.0",
+			makeLocation(`win\project\build.sbt`, "manifest"),
+		),
+	})
+
+	filtered := GetBuildFileTrees(sbom, FileTypeBuildSbt)
+	if len(filtered) != 3 {
+		t.Fatalf("expected 3 build.sbt entries, got %d: %v", len(filtered), filtered)
+	}
+	for _, want := range []string{"build.sbt", "services/api/build.sbt", "my-project/build.sbt"} {
+		bf := BuildFile{FileType: FileTypeBuildSbt, FilePath: want}
+		if _, ok := filtered[bf]; !ok {
+			t.Errorf("expected %+v in filtered result: %v", bf, filtered)
+		}
+	}
+
+	unfiltered := GetBuildFileTrees(sbom)
+	for bf := range unfiltered {
+		switch bf.FilePath {
+		case "project/build.sbt", "services/api/project/build.sbt", `win\project\build.sbt`:
+			t.Errorf("unexpected sbt meta-build file in unfiltered result: %+v", bf)
+		}
+	}
+
+	// An explicit file-type component (emitted only for genuine standalone build roots)
+	// is still collected even if its directory is named "project".
+	standaloneSBOM := makeSBOM([]cyclonedx.Component{
+		fileTypeComponent("project/build.sbt"),
+	})
+	standalone := GetBuildFileTrees(standaloneSBOM, FileTypeBuildSbt)
+	if _, ok := standalone[BuildFile{FileType: FileTypeBuildSbt, FilePath: "project/build.sbt"}]; !ok {
+		t.Errorf("expected standalone file-type component project/build.sbt in result: %v", standalone)
+	}
+}

@@ -3,6 +3,7 @@ package sbomgen
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -55,6 +56,18 @@ func fileTypeFromBasename(basename string) FileType {
 	}
 
 	return FileType(basename)
+}
+
+// isSbtMetaBuildFile reports whether filePath is an sbt meta-build build.sbt
+// inside a project/ directory (e.g. "project/build.sbt" or "app/project/build.sbt").
+func isSbtMetaBuildFile(filePath string) bool {
+	slashed := path.Clean(strings.ReplaceAll(filePath, "\\", "/"))
+	if path.Base(slashed) != string(FileTypeBuildSbt) {
+		return false
+	}
+	dir := path.Dir(slashed)
+
+	return dir == "project" || strings.HasSuffix(dir, "/project")
 }
 
 // addBuildFile adds a build file identified by filePath to the grouped map if it
@@ -147,7 +160,7 @@ func GetBuildFileTrees(sbom []byte, filters ...FileType) map[BuildFile]BuildFile
 				continue
 			}
 
-			if loc.Block.Role != "manifest" || loc.Block.FileName == "" {
+			if loc.Block.Role != "manifest" || loc.Block.FileName == "" || isSbtMetaBuildFile(loc.Block.FileName) {
 				continue
 			}
 
