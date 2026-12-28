@@ -250,7 +250,7 @@ func (d *depExtractor) expandProjectSbtSettings(expr ExprRef, depth int, visitin
 		return nil
 	}
 	expanded := d.idx.ExpandSettings(expr)
-	var out []ExprRef
+	out := make([]ExprRef, 0, len(expanded))
 	for _, item := range expanded {
 		node := unwrapExpr(item.Node)
 		if node == nil || node.HasError() {
