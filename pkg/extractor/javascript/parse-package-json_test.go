@@ -245,6 +245,22 @@ func TestParsePackageJSON_WithSiblingPnpmLock(t *testing.T) {
 	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{})
 }
 
+func TestParsePackageJSON_WithSiblingBunLock(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Errorf("got unexpected error: %v", err)
+	}
+
+	path := filepath.FromSlash(filepath.Join(dir, "../fixtures/package-json-extractor/with-bun-lock/package.json"))
+	packages, err := javascript.ParsePackageJSON(path)
+	if err != nil {
+		t.Errorf("got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{})
+}
+
 func TestParsePackageJSON_ComplexVersions(t *testing.T) {
 	t.Parallel()
 	dir, err := os.Getwd()
@@ -420,6 +436,27 @@ func TestParsePackageJSON_WorkspaceWithRootLockfile(t *testing.T) {
 	}
 
 	fixtureRoot := filepath.FromSlash(filepath.Join(dir, "../fixtures/package-json-extractor/workspace-with-root-lockfile"))
+	path := filepath.Join(fixtureRoot, "packages", "foo", "package.json")
+
+	ctx := testutil.GetTestContext()
+	ctx.RootDir = fixtureRoot
+
+	packages, err := extractor.ExtractFromFileWithContext(path, javascript.PackageJSONExtractor{}, ctx)
+	if err != nil {
+		t.Errorf("got unexpected error: %v", err)
+	}
+
+	testutil.ExpectPackagesWithoutLocations(t, packages, []extractor.PackageDetails{})
+}
+
+func TestParsePackageJSON_WorkspaceWithRootBunLock(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Errorf("got unexpected error: %v", err)
+	}
+
+	fixtureRoot := filepath.FromSlash(filepath.Join(dir, "../fixtures/package-json-extractor/workspace-with-root-bun-lock"))
 	path := filepath.Join(fixtureRoot, "packages", "foo", "package.json")
 
 	ctx := testutil.GetTestContext()

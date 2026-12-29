@@ -118,7 +118,7 @@ NPM, Yarn and PNPM have workspace support
 
 #### package.json (no lockfile)
 
-- This tool supports extracting packages directly from `package.json` when no active lockfile (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`) is present in the package directory or an ancestor directory.
+- This tool supports extracting packages directly from `package.json` when no active lockfile (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`) is present in the package directory or an ancestor directory.
 - Parses `dependencies`, `devDependencies`, and `optionalDependencies` sections.
 - Keeps exact pins as versions.
 - Preserves version ranges as `datadog:version-range`.
