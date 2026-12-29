@@ -146,6 +146,42 @@ libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
 		_, hasSlf4j := findPkg(pkgs, "org.slf4j:slf4j-api", false)
 		assert.True(t, hasSlf4j)
 	})
+
+	t.Run("excluded project/plugins.sbt with sbt-pom-reader does not suppress included build.sbt", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "project"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "project", "plugins.sbt"), []byte(`addSbtPlugin("com.typesafe.sbt" % "sbt-pom-reader" % "2.4.0")`+"\n"), 0o600))
+		buildPath := filepath.Join(dir, "build.sbt")
+		require.NoError(t, os.WriteFile(buildPath, []byte(`
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+`), 0o600))
+
+		f, err := extractor.OpenLocalDepFile(buildPath)
+		require.NoError(t, err)
+		defer f.Close()
+
+		// Without exclusion, PomBuild still suppresses build.sbt.
+		ctxIncluded := testutil.GetTestContext()
+		ctxIncluded.RootDir = dir
+		pkgsIncluded, err := scala.SbtExtractor{}.Extract(f, ctxIncluded)
+		require.NoError(t, err)
+		assert.Empty(t, pkgsIncluded)
+
+		// When project/plugins.sbt is excluded, build.sbt is scanned normally.
+		ctxExcluded := testutil.GetTestContext()
+		ctxExcluded.RootDir = dir
+		ctxExcluded.IsPathExcluded = func(path string) bool {
+			return filepath.Base(path) == "plugins.sbt"
+		}
+		pkgsExcluded, err := scala.SbtExtractor{}.Extract(f, ctxExcluded)
+		require.NoError(t, err)
+		require.Len(t, pkgsExcluded, 1)
+		assert.Equal(t, "org.slf4j:slf4j-api", pkgsExcluded[0].Name)
+	})
 }
 
 func TestSbtExtractor_GetArtifact(t *testing.T) {

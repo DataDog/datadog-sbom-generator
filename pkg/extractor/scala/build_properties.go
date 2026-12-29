@@ -33,47 +33,65 @@ func (p BuildProperties) IsSbt2() bool {
 // When project/build.properties is absent or sbt.version is unrecognized, it returns the
 // sbt 1.x defaults with known=false so callers can warn and degrade gracefully.
 func (p BuildProperties) PluginCrossSuffix() (string, string, bool) {
-	return pluginCrossSuffixForVersions(p.SbtVersion, "")
-}
-
-// pluginCrossSuffixForVersions derives the sbt plugin Maven artifact suffix and
-// meta-build Scala binary version for an sbt version and optional explicit Scala version.
-func pluginCrossSuffixForVersions(sbtVersion, explicitScalaVersion string) (string, string, bool) {
-	sbtVersion = strings.TrimSpace(sbtVersion)
-	major := parseMajorVersion(sbtVersion)
-
-	var defaultScalaBin string
-	var formatSuffix func(scalaBin string) string
-
-	switch {
-	case major >= 2:
-		defaultScalaBin = "3"
-		formatSuffix = func(scalaBin string) string {
-			return "_sbt2_" + scalaBin
-		}
-	case major == 1:
-		defaultScalaBin = "2.12"
-		formatSuffix = func(scalaBin string) string {
-			return "_" + scalaBin + "_1.0"
-		}
-	case major == 0 && (sbtVersion == "0.13" || strings.HasPrefix(sbtVersion, "0.13.") || strings.HasPrefix(sbtVersion, "0.13-")):
-		defaultScalaBin = "2.10"
-		formatSuffix = func(scalaBin string) string {
-			return "_" + scalaBin + "_0.13"
-		}
-	default:
+	sbtBinary, defaultScalaBin, ok := sbtPluginBinaryVersions(p.SbtVersion)
+	if !ok {
 		return "_2.12_1.0", "2.12", false
 	}
 
-	scalaBin := defaultScalaBin
-	if explicitScalaVersion != "" {
-		scalaBin = scalaBinaryVersion(strings.TrimSpace(explicitScalaVersion))
-		if scalaBin == "" || strings.ContainsAny(scalaBin, " \t\r\n") {
-			return "_2.12_1.0", "2.12", false
-		}
+	return formatSbtPluginSuffix(sbtBinary, defaultScalaBin), defaultScalaBin, true
+}
+
+func sbtPluginBinaryVersions(sbtVersion string) (string, string, bool) {
+	sbtVersion = strings.TrimSpace(sbtVersion)
+	major := parseMajorVersion(sbtVersion)
+
+	switch {
+	case major >= 2:
+		return "2", "3", true
+	case major == 1:
+		return "1.0", "2.12", true
+	case major == 0 && (sbtVersion == "0.13" || strings.HasPrefix(sbtVersion, "0.13.") || strings.HasPrefix(sbtVersion, "0.13-")):
+		return "0.13", "2.10", true
+	default:
+		return "", "", false
+	}
+}
+
+func formatSbtPluginSuffix(sbtBinary, scalaBin string) string {
+	if sbtBinary == "2" {
+		return "_sbt2_" + scalaBin
 	}
 
-	return formatSuffix(scalaBin), scalaBin, true
+	return "_" + scalaBin + "_" + sbtBinary
+}
+
+// pluginCrossSuffixForExplicitArgs derives the sbt plugin Maven artifact suffix for 2- and
+// 3-argument addSbtPlugin overloads matching sbt's Defaults.scala:
+//   - 2-arg addSbtPlugin(dep, sbtVersion) defaults scalaVersion to runningScalaBinary.
+//   - For sbt 2 (sbtBinary == "2"), sbtPluginExtra formats as _sbt2_<runningScalaBinary>
+//     (ignoring the 3rd explicitScalaVersion argument).
+//   - For sbt 0.13 and 1.x, a 3rd explicitScalaVersion overrides runningScalaBinary.
+//
+// usesRunningScala reports whether the suffix depended on runningScalaBinary.
+func pluginCrossSuffixForExplicitArgs(sbtVersion, runningScalaBinary, explicitScalaVersion string) (string, bool, bool) {
+	sbtBinary, _, knownSbt := sbtPluginBinaryVersions(sbtVersion)
+	if !knownSbt {
+		return "", false, false
+	}
+
+	if explicitScalaVersion != "" {
+		explicitBin := scalaBinaryVersion(strings.TrimSpace(explicitScalaVersion))
+		if explicitBin == "" || strings.ContainsAny(explicitBin, " \t\r\n") {
+			return "", false, false
+		}
+		if sbtBinary == "2" {
+			return formatSbtPluginSuffix(sbtBinary, runningScalaBinary), true, true
+		}
+
+		return formatSbtPluginSuffix(sbtBinary, explicitBin), false, true
+	}
+
+	return formatSbtPluginSuffix(sbtBinary, runningScalaBinary), true, true
 }
 
 // ParseBuildProperties parses a Java .properties file for sbt.version,

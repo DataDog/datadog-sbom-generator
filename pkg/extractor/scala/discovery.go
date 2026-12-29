@@ -111,6 +111,10 @@ func collectBuildRoot(rootDir string, isPathExcluded func(path string) bool) (Bu
 // Ancestor checks never inspect directories above scanRoot. Callers (the scanner walk in
 // Phase 2) drive traversal so .gitignore, --exclude, and per-file error isolation apply.
 func IsBuildRootTrigger(path, scanRoot string) bool {
+	return isBuildRootTrigger(path, scanRoot, nil)
+}
+
+func isBuildRootTrigger(path, scanRoot string, isPathExcluded func(path string) bool) bool {
 	cleanPath := filepath.Clean(path)
 	rootDir, ok := candidateBuildRootDir(cleanPath)
 	if !ok {
@@ -124,7 +128,7 @@ func IsBuildRootTrigger(path, scanRoot string) bool {
 		return false
 	}
 
-	return !IsPomBuild(rootDir)
+	return !isPomBuild(rootDir, isPathExcluded)
 }
 
 func candidateBuildRootDir(cleanPath string) (string, bool) {

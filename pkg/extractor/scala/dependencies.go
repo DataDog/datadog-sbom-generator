@@ -333,11 +333,14 @@ func (d *depExtractor) parseAddSbtPlugin(
 			}
 		}
 
-		var known bool
-		resolvedSuffix, _, known = pluginCrossSuffixForVersions(explicitSbtVersion, explicitScalaVersion)
+		var usesRunningScala, known bool
+		resolvedSuffix, usesRunningScala, known = pluginCrossSuffixForExplicitArgs(explicitSbtVersion, ctx.scalaBinaryVersion, explicitScalaVersion)
 		if !known {
 			d.warnAt(ref.File, node, "skipping unresolvable addSbtPlugin expression")
 			return extractedDep{}, false
+		}
+		if usesRunningScala {
+			warnUnknownSbt(ref.File, node)
 		}
 	}
 

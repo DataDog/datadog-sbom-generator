@@ -28,7 +28,7 @@ func (e SbtExtractor) PackageManager() models.PackageManager {
 func (e SbtExtractor) Extract(f extractor.DepFile, context extractor.ScanContext) ([]extractor.PackageDetails, error) {
 	cleanPath := filepath.Clean(f.Path())
 	rootDir, ok := candidateBuildRootDir(cleanPath)
-	if !ok || !IsBuildRootTrigger(cleanPath, context.RootDir) {
+	if !ok || !isBuildRootTrigger(cleanPath, context.RootDir, context.IsPathExcluded) {
 		return []extractor.PackageDetails{}, nil
 	}
 
