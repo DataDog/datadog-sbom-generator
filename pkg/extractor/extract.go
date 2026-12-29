@@ -159,6 +159,9 @@ type ScanContext struct {
 	ExtractArtifactIds bool
 	// MavenExpandBOMs resolves Maven versions from downloaded parents and every imported BOM, as Maven's effective POM.
 	MavenExpandBOMs bool
+	// IsPathExcluded reports whether a companion file path should be skipped under
+	// the scanner's .gitignore and path-exclusion rules. Nil means no exclusions.
+	IsPathExcluded func(path string) bool
 }
 
 func ExtractDeps(f DepFile, context ScanContext) (Lockfile, error) {

@@ -108,6 +108,35 @@ func scanDir(r reporter.Reporter, dir string, repoRoot string, recursive bool, u
 
 	root := true
 
+	isPathExcluded := func(p string) bool {
+		absPath, err := filepath.Abs(p)
+		if err != nil {
+			return false
+		}
+
+		if useGitIgnore {
+			if match, err := ignoreMatcher.match(absPath, false); err == nil && match {
+				return true
+			}
+			for parent := filepath.Dir(absPath); parent != absPath; parent = filepath.Dir(parent) {
+				rel, relErr := filepath.Rel(ignoreMatcher.repoPath, parent)
+				if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					break
+				}
+				if match, err := ignoreMatcher.match(parent, true); err == nil && match {
+					return true
+				}
+			}
+		}
+
+		match, err := matchExclusion(r, scanRoot, repoRoot, absPath, cliExcludePaths, configExcludePaths)
+		if err != nil {
+			r.Warnf("Failed exclusion of path %s: %v\n", absPath, err)
+		}
+
+		return match != nil
+	}
+
 	var scannedPackages []extractor.PackageDetails
 	var scannedArtifacts []models.ScannedArtifact
 
@@ -166,7 +195,7 @@ func scanDir(r reporter.Reporter, dir string, repoRoot string, recursive bool, u
 					return nil
 				}
 
-				context := extractor.ScanContext{EnabledParsers: enabledParsers, RootDir: dir, Reporter: r, ExtractArtifactIds: extractArtifacts, MavenExpandBOMs: mavenExpandBOMs}
+				context := extractor.ScanContext{EnabledParsers: enabledParsers, RootDir: dir, Reporter: r, ExtractArtifactIds: extractArtifacts, MavenExpandBOMs: mavenExpandBOMs, IsPathExcluded: isPathExcluded}
 				pkgs, artifact, err := scanLockfile(path, context)
 				if err != nil {
 					r.Warnf("Attempted to scan lockfile but failed: %s (%v)\n", path, err.Error())

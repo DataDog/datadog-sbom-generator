@@ -3,6 +3,7 @@ package scala
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/DataDog/datadog-sbom-generator/pkg/extractor"
 	"github.com/DataDog/datadog-sbom-generator/pkg/models"
@@ -34,6 +35,11 @@ func (e SbtExtractor) Extract(f extractor.DepFile, context extractor.ScanContext
 	root, err := CollectBuildRoot(rootDir)
 	if err != nil {
 		return []extractor.PackageDetails{}, fmt.Errorf("could not extract from %s: %w", f.Path(), err)
+	}
+
+	if context.IsPathExcluded != nil {
+		root.SbtFiles = slices.DeleteFunc(root.SbtFiles, context.IsPathExcluded)
+		root.ProjectScalaFiles = slices.DeleteFunc(root.ProjectScalaFiles, context.IsPathExcluded)
 	}
 
 	build, err := ParseBuildRoot(root)

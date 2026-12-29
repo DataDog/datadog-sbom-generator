@@ -508,6 +508,93 @@ libraryDependencies += "com.excluded" % "excluded-dep" % "1.0.0"
 	assert.NotContains(t, got, "com.excluded:excluded-dep")
 }
 
+func Test_DoScan_SbtCompanionExclusions(t *testing.T) {
+	t.Setenv("DD_API_KEY", "")
+	t.Setenv("DD_APP_KEY", "")
+	t.Setenv("DD_JWT_TOKEN", "")
+	t.Setenv("DATADOG_API_KEY", "")
+	t.Setenv("DATADOG_APP_KEY", "")
+	t.Setenv("DATADOG_JWT_TOKEN", "")
+
+	tempDir := t.TempDir()
+	_, err := git.PlainInit(tempDir, false)
+	require.NoError(t, err)
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(tempDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+	}
+
+	writeFile(".gitignore", "local.sbt\nproject/LocalDeps.scala\nignored-project/project/\n")
+
+	// Root build with included companions plus gitignored and --exclude'd companions.
+	writeFile("project/Dependencies.scala", `
+object Dependencies {
+  val catsCore = "org.typelevel" %% "cats-core" % "2.12.0"
+}
+`)
+	writeFile("project/LocalDeps.scala", `
+object LocalDeps {
+  val secret = "com.gitignored" % "scala-dep" % "1.0.0"
+}
+`)
+	writeFile("project/ExcludedDeps.scala", `
+object ExcludedDeps {
+  val excluded = "com.excluded" % "scala-dep" % "1.0.0"
+}
+`)
+	writeFile("build.sbt", `
+scalaVersion := "2.13.14"
+libraryDependencies ++= Seq(Dependencies.catsCore, LocalDeps.secret, ExcludedDeps.excluded)
+`)
+	writeFile("shared.sbt", `
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+`)
+	writeFile("local.sbt", `
+libraryDependencies += "com.gitignored" % "sbt-dep" % "1.0.0"
+`)
+	writeFile("extra.sbt", `
+libraryDependencies += "com.excluded" % "sbt-dep" % "1.0.0"
+`)
+
+	// Sub-root whose entire project/ directory is gitignored (trailing-slash rule).
+	writeFile("ignored-project/project/Catalog.scala", `
+object Catalog {
+  val dirIgnored = "com.dirignored" % "scala-dep" % "1.0.0"
+}
+`)
+	writeFile("ignored-project/build.sbt", `
+scalaVersion := "2.13.14"
+libraryDependencies ++= Seq("com.keep" % "keep-dep" % "1.0.0", Catalog.dirIgnored)
+`)
+
+	results, err := DoScan(ScannerActions{
+		DirectoryPaths: []string{tempDir},
+		Recursive:      true,
+		ExcludePaths:   []string{"extra.sbt", "project/ExcludedDeps.scala"},
+	}, &reporter.VoidReporter{})
+	require.NoError(t, err)
+
+	got := make(map[string]bool)
+	for _, source := range results.Results {
+		for _, pkg := range source.Packages {
+			got[pkg.Package.Name] = true
+		}
+	}
+
+	assert.True(t, got["org.typelevel:cats-core_2.13"], "expected included project/Dependencies.scala dep")
+	assert.True(t, got["org.slf4j:slf4j-api"], "expected included sibling shared.sbt dep")
+	assert.True(t, got["com.keep:keep-dep"], "expected included ignored-project/build.sbt dep")
+
+	assert.False(t, got["com.gitignored:sbt-dep"], "gitignored sibling .sbt must be excluded")
+	assert.False(t, got["com.excluded:sbt-dep"], "--exclude'd sibling .sbt must be excluded")
+	assert.False(t, got["com.gitignored:scala-dep"], "gitignored project/*.scala must be excluded")
+	assert.False(t, got["com.excluded:scala-dep"], "--exclude'd project/*.scala must be excluded")
+	assert.False(t, got["com.dirignored:scala-dep"], "project/*.scala under gitignored project/ dir must be excluded")
+}
+
 func Test_filterIgnoredPackages_NoConfigReturnsAllPackages(t *testing.T) {
 	t.Parallel()
 

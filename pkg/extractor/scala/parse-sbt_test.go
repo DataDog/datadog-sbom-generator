@@ -252,6 +252,54 @@ libraryDependencies ++= Dependencies.coreDeps
 	})
 }
 
+func TestSbtExtractor_IsPathExcludedFiltersCompanions(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	projectDir := filepath.Join(dir, "project")
+	require.NoError(t, os.MkdirAll(projectDir, 0o755))
+
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "Dependencies.scala"), []byte(`
+object Dependencies {
+  val catsCore = "org.typelevel" %% "cats-core" % "2.12.0"
+}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "ExcludedDeps.scala"), []byte(`
+object ExcludedDeps {
+  val hidden = "com.hidden" % "hidden-dep" % "1.0.0"
+}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "build.sbt"), []byte(`
+scalaVersion := "2.13.14"
+libraryDependencies ++= Seq(Dependencies.catsCore, ExcludedDeps.hidden)
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "included.sbt"), []byte(`
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "excluded.sbt"), []byte(`
+libraryDependencies += "com.excluded" % "excluded-sbt-dep" % "1.0.0"
+`), 0o600))
+
+	ctx := testutil.GetTestContext()
+	ctx.RootDir = dir
+	ctx.IsPathExcluded = func(path string) bool {
+		base := filepath.Base(path)
+		return base == "excluded.sbt" || base == "ExcludedDeps.scala"
+	}
+
+	pkgs, err := extractor.ExtractFromFileWithContext(filepath.Join(dir, "build.sbt"), scala.SbtExtractor{}, ctx)
+	require.NoError(t, err)
+
+	names := make([]string, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		names = append(names, pkg.Name)
+	}
+	assert.Contains(t, names, "org.typelevel:cats-core_2.13")
+	assert.Contains(t, names, "org.slf4j:slf4j-api")
+	assert.NotContains(t, names, "com.excluded:excluded-sbt-dep")
+	assert.NotContains(t, names, "com.hidden:hidden-dep")
+}
+
 func TestParseSbt_Snapshots(t *testing.T) {
 	t.Parallel()
 
