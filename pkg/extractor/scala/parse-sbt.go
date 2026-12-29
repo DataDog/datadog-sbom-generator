@@ -32,7 +32,7 @@ func (e SbtExtractor) Extract(f extractor.DepFile, context extractor.ScanContext
 		return []extractor.PackageDetails{}, nil
 	}
 
-	root, err := CollectBuildRoot(rootDir)
+	root, err := collectBuildRoot(rootDir, context.IsPathExcluded)
 	if err != nil {
 		return []extractor.PackageDetails{}, fmt.Errorf("could not extract from %s: %w", f.Path(), err)
 	}

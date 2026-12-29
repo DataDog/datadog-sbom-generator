@@ -644,3 +644,92 @@ func Test_filterIgnoredPackages_DropsMatchingPackagesRegardlessOfVersion(t *test
 	assert.Equal(t, "express", filtered[0].Name)
 	assert.Equal(t, models.EcosystemGo, filtered[1].Ecosystem)
 }
+
+//nolint:paralleltest // uses t.Setenv
+func Test_DoScan_SbtPluginExclusions(t *testing.T) {
+	t.Setenv("DD_API_KEY", "")
+	t.Setenv("DD_APP_KEY", "")
+	t.Setenv("DD_JWT_TOKEN", "")
+	t.Setenv("DATADOG_API_KEY", "")
+	t.Setenv("DATADOG_APP_KEY", "")
+	t.Setenv("DATADOG_JWT_TOKEN", "")
+
+	tests := []struct {
+		name         string
+		gitignore    string
+		excludePaths []string
+		wantPresent  []string
+		wantAbsent   []string
+	}{
+		{
+			name:        "gitignore excludes project/plugins.sbt while keeping other project sbt files",
+			gitignore:   "project/plugins.sbt\n",
+			wantPresent: []string{"org.slf4j:slf4j-api", "com.meta:extra-helper"},
+			wantAbsent:  []string{"com.eed3si9n:sbt-assembly_2.12_1.0"},
+		},
+		{
+			name:        "gitignore excludes project directory",
+			gitignore:   "project/\n",
+			wantPresent: []string{"org.slf4j:slf4j-api"},
+			wantAbsent:  []string{"com.eed3si9n:sbt-assembly_2.12_1.0", "com.meta:extra-helper"},
+		},
+		{
+			name:         "CLI exclude excludes project/plugins.sbt",
+			excludePaths: []string{"project/plugins.sbt"},
+			wantPresent:  []string{"org.slf4j:slf4j-api", "com.meta:extra-helper"},
+			wantAbsent:   []string{"com.eed3si9n:sbt-assembly_2.12_1.0"},
+		},
+		{
+			name:         "CLI exclude excludes project glob",
+			excludePaths: []string{"project/**"},
+			wantPresent:  []string{"org.slf4j:slf4j-api"},
+			wantAbsent:   []string{"com.eed3si9n:sbt-assembly_2.12_1.0", "com.meta:extra-helper"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			_, err := git.PlainInit(tempDir, false)
+			require.NoError(t, err)
+
+			writeFile := func(rel, content string) {
+				t.Helper()
+				full := filepath.Join(tempDir, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+			}
+
+			if tt.gitignore != "" {
+				writeFile(".gitignore", tt.gitignore)
+			}
+			writeFile("project/build.properties", "sbt.version=1.10.7\n")
+			writeFile("project/plugins.sbt", `addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.0")`+"\n")
+			writeFile("project/extra.sbt", `libraryDependencies += "com.meta" % "extra-helper" % "1.0.0"`+"\n")
+			writeFile("build.sbt", `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+`)
+
+			results, err := DoScan(ScannerActions{
+				DirectoryPaths: []string{tempDir},
+				Recursive:      true,
+				ExcludePaths:   tt.excludePaths,
+			}, &reporter.VoidReporter{})
+			require.NoError(t, err)
+			require.Len(t, results.Results, 1)
+
+			got := make(map[string]struct{}, len(results.Results[0].Packages))
+			for _, pkg := range results.Results[0].Packages {
+				got[pkg.Package.Name] = struct{}{}
+			}
+			for _, name := range tt.wantPresent {
+				assert.Contains(t, got, name)
+			}
+			for _, name := range tt.wantAbsent {
+				assert.NotContains(t, got, name)
+			}
+		})
+	}
+}
