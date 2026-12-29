@@ -739,12 +739,7 @@ func readYarnWorkspace(f extractor.DepFile, packageJSONPath string, workspacePat
 	}
 	defer file.Close()
 
-	var pkg struct {
-		Workspaces           workspaceGlobs    `json:"workspaces"`
-		Dependencies         map[string]string `json:"dependencies"`
-		DevDependencies      map[string]string `json:"devDependencies"`
-		OptionalDependencies map[string]string `json:"optionalDependencies"`
-	}
+	var pkg yarnWorkspacePackageJSON
 	if err := json.NewDecoder(file).Decode(&pkg); err != nil {
 		return YarnPackage{}, nil, false
 	}
