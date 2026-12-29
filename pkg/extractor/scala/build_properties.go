@@ -33,16 +33,47 @@ func (p BuildProperties) IsSbt2() bool {
 // When project/build.properties is absent or sbt.version is unrecognized, it returns the
 // sbt 1.x defaults with known=false so callers can warn and degrade gracefully.
 func (p BuildProperties) PluginCrossSuffix() (string, string, bool) {
+	return pluginCrossSuffixForVersions(p.SbtVersion, "")
+}
+
+// pluginCrossSuffixForVersions derives the sbt plugin Maven artifact suffix and
+// meta-build Scala binary version for an sbt version and optional explicit Scala version.
+func pluginCrossSuffixForVersions(sbtVersion, explicitScalaVersion string) (string, string, bool) {
+	sbtVersion = strings.TrimSpace(sbtVersion)
+	major := parseMajorVersion(sbtVersion)
+
+	var defaultScalaBin string
+	var formatSuffix func(scalaBin string) string
+
 	switch {
-	case p.MajorVersion >= 2:
-		return "_sbt2_3", "3", true
-	case p.MajorVersion == 1:
-		return "_2.12_1.0", "2.12", true
-	case p.MajorVersion == 0 && (p.SbtVersion == "0.13" || strings.HasPrefix(p.SbtVersion, "0.13.") || strings.HasPrefix(p.SbtVersion, "0.13-")):
-		return "_2.10_0.13", "2.10", true
+	case major >= 2:
+		defaultScalaBin = "3"
+		formatSuffix = func(scalaBin string) string {
+			return "_sbt2_" + scalaBin
+		}
+	case major == 1:
+		defaultScalaBin = "2.12"
+		formatSuffix = func(scalaBin string) string {
+			return "_" + scalaBin + "_1.0"
+		}
+	case major == 0 && (sbtVersion == "0.13" || strings.HasPrefix(sbtVersion, "0.13.") || strings.HasPrefix(sbtVersion, "0.13-")):
+		defaultScalaBin = "2.10"
+		formatSuffix = func(scalaBin string) string {
+			return "_" + scalaBin + "_0.13"
+		}
 	default:
 		return "_2.12_1.0", "2.12", false
 	}
+
+	scalaBin := defaultScalaBin
+	if explicitScalaVersion != "" {
+		scalaBin = scalaBinaryVersion(strings.TrimSpace(explicitScalaVersion))
+		if scalaBin == "" || strings.ContainsAny(scalaBin, " \t\r\n") {
+			return "_2.12_1.0", "2.12", false
+		}
+	}
+
+	return formatSuffix(scalaBin), scalaBin, true
 }
 
 // ParseBuildProperties parses a Java .properties file for sbt.version,

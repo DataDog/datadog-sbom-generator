@@ -303,7 +303,7 @@ func (d *depExtractor) parseAddSbtPlugin(
 	warnUnknownSbt func(*ParsedFile, *treesitter.Node),
 ) (extractedDep, bool) {
 	args := collectCallArgs(node.ChildByFieldName("arguments"))
-	if len(args) != 1 {
+	if len(args) < 1 || len(args) > 3 {
 		d.warnAt(ref.File, node, "skipping unresolvable addSbtPlugin expression")
 		return extractedDep{}, false
 	}
@@ -313,13 +313,39 @@ func (d *depExtractor) parseAddSbtPlugin(
 		return extractedDep{}, false
 	}
 
-	warnUnknownSbt(ref.File, node)
+	resolvedSuffix := pluginSuffix
+	if len(args) == 1 {
+		warnUnknownSbt(ref.File, node)
+	} else {
+		explicitSbtVersion, sbtOK := d.eval.EvalString(ref.File, ref.Scope, args[1])
+		if !sbtOK {
+			d.warnAt(ref.File, node, "skipping unresolvable addSbtPlugin expression")
+			return extractedDep{}, false
+		}
+
+		explicitScalaVersion := ""
+		if len(args) == 3 {
+			var scalaOK bool
+			explicitScalaVersion, scalaOK = d.eval.EvalString(ref.File, ref.Scope, args[2])
+			if !scalaOK || strings.TrimSpace(explicitScalaVersion) == "" {
+				d.warnAt(ref.File, node, "skipping unresolvable addSbtPlugin expression")
+				return extractedDep{}, false
+			}
+		}
+
+		var known bool
+		resolvedSuffix, _, known = pluginCrossSuffixForVersions(explicitSbtVersion, explicitScalaVersion)
+		if !known {
+			d.warnAt(ref.File, node, "skipping unresolvable addSbtPlugin expression")
+			return extractedDep{}, false
+		}
+	}
 
 	version, versionRange := pm.version, ""
 	if isIvyDynamicVersion(pm.version) {
 		version, versionRange = "", pm.version
 	}
-	resolvedArtifact := pm.artifact + pluginSuffix
+	resolvedArtifact := pm.artifact + resolvedSuffix
 
 	return extractedDep{
 		org:          pm.org,

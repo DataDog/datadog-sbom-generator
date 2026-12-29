@@ -1648,4 +1648,92 @@ autoScalaLibrary := false
 		assert.Equal(t, "1.0.0", after.Version)
 		assert.Equal(t, []string{string(models.DepGroupBuild)}, after.DepGroups)
 	})
+
+	t.Run("addSbtPlugin 2-arg and 3-arg overloads derive suffixes from explicit versions", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "", map[string]string{
+			"PluginVersions.scala": `
+object PluginVersions {
+  val sbt1 = "1.10.7"
+  val scala212 = "2.12.20"
+}
+`,
+			"plugins.sbt": `
+val sbt2Ver = "2.0.0-M3"
+val scala3Ver = "3.3.4"
+
+// 2-argument overloads: explicit sbtVersion, default binary scalaVersion derived from sbtVersion.
+addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.0", "1.0")
+addSbtPlugin("com.typesafe.sbt" % "sbt-native-packager" % "1.3.25", "0.13.18")
+addSbtPlugin("org.scalameta" % "sbt-scalafmt" % "2.5.4", sbt2Ver)
+
+// 3-argument overloads: explicit sbtVersion and explicit scalaVersion (binary and full).
+addSbtPlugin("com.github.sbt" % "sbt-pgp" % "2.3.1", "1.0", "2.12")
+addSbtPlugin("com.github.sbt" % "sbt-ci-release" % "1.9.3", PluginVersions.sbt1, PluginVersions.scala212)
+addSbtPlugin("io.spray" % "sbt-revolver" % "0.9.1", "0.13", "2.10.7")
+addSbtPlugin("ch.epfl.scala" % "sbt-scalafix" % "0.14.0", "2", scala3Ver)
+`,
+		}, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+		// Explicit version arguments do not require project/build.properties.
+		assert.Empty(t, rep.warnings)
+
+		want := map[string]string{
+			"com.eed3si9n:sbt-assembly_2.12_1.0":             "2.3.0",
+			"com.typesafe.sbt:sbt-native-packager_2.10_0.13": "1.3.25",
+			"org.scalameta:sbt-scalafmt_sbt2_3":              "2.5.4",
+			"com.github.sbt:sbt-pgp_2.12_1.0":                "2.3.1",
+			"com.github.sbt:sbt-ci-release_2.12_1.0":         "1.9.3",
+			"io.spray:sbt-revolver_2.10_0.13":                "0.9.1",
+			"ch.epfl.scala:sbt-scalafix_sbt2_3":              "0.14.0",
+		}
+		assert.Len(t, pkgs, len(want))
+		for name, version := range want {
+			pkg, ok := findPkg(pkgs, name, false)
+			require.True(t, ok, "expected %s", name)
+			assert.Equal(t, version, pkg.Version)
+			assert.Equal(t, []string{string(models.DepGroupBuild)}, pkg.DepGroups)
+			assert.True(t, pkg.IsDirect)
+			assert.True(t, pkg.RequiresTransitiveEnrichment)
+			assert.Equal(t, models.LocationRoleManifest, pkg.LocationRole)
+		}
+	})
+
+	t.Run("addSbtPlugin with unresolvable or invalid explicit version arguments warns and skips", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuildWithProps(t, "1.10.7", map[string]string{
+			"plugins.sbt": `
+addSbtPlugin("com.example" % "unknown-sbt" % "1.0.0", unknownSbtVersion)
+addSbtPlugin("com.example" % "unrecognized-sbt" % "1.0.0", "0.12.4")
+addSbtPlugin("com.example" % "unknown-scala" % "1.0.0", "1.0", unknownScalaVersion)
+addSbtPlugin("com.example" % "empty-scala" % "1.0.0", "1.0", "")
+addSbtPlugin("com.example" % "too-many-args" % "1.0.0", "1.0", "2.12", "extra")
+addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.0", "1.0", "2.12")
+`,
+		}, map[string]string{
+			"build.sbt": `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+
+		require.Len(t, pkgs, 1)
+		assert.Equal(t, "com.eed3si9n:sbt-assembly_2.12_1.0", pkgs[0].Name)
+		assert.Len(t, rep.warnings, 5)
+		for _, w := range rep.warnings {
+			assert.Contains(t, w, "skipping unresolvable addSbtPlugin expression")
+		}
+	})
 }
