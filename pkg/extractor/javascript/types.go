@@ -216,9 +216,17 @@ type BunLockfile struct {
 }
 
 type BunLockWorkspace struct {
+	Name                 string            `json:"name"`
 	Dependencies         map[string]string `json:"dependencies"`
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
+}
+
+// bunDeclaration is a dependency declared by a workspace, the root having an empty workspacePath.
+type bunDeclaration struct {
+	name           string
+	workspacePath  string
+	targetVersions []string
 }
 
 type BunLockExtractor struct {

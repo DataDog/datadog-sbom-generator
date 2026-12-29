@@ -387,6 +387,7 @@ func TestPackageJSONMatcher_Match_EveryDeclaringPackageJSON(t *testing.T) {
 		{name: "yarn v1 with object-form workspaces", lockfile: "workspace-object-form/yarn-v1.lock", parse: javascript.ParseYarnLock, rootLine: 12},
 		{name: "yarn berry", lockfile: "workspace-root-and-workspaces-same-lib/yarn.lock", parse: javascript.ParseYarnLock, rootLine: 9},
 		{name: "pnpm", lockfile: "workspace-root-and-workspaces-same-lib/pnpm-lock.yaml", parse: javascript.ParsePnpmLock, rootLine: 9},
+		{name: "bun", lockfile: "workspace-root-and-workspaces-same-lib/bun.lock", parse: javascript.ParseBunLock, rootLine: 9},
 	}
 
 	for _, tt := range tests {
