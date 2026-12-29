@@ -48,6 +48,7 @@ type packageMetadataTypeMulti string
 const (
 	ReachableSymbolLocationMetadata packageMetadataTypeMulti = "reachable-symbol-location"
 	TargetFrameworkMetadata         packageMetadataTypeMulti = "target-framework"
+	SbtBuildRootMetadata            packageMetadataTypeMulti = "sbt-build-root"
 )
 
 // WithValue returns a PackageMetadataType by appending the given value to the key.

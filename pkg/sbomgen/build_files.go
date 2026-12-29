@@ -192,6 +192,22 @@ func GetBuildFileTrees(sbom []byte, filters ...FileType) map[BuildFile]BuildFile
 			recordSbtRootDir(comp.BOMRef, sbtRootDirs)
 		}
 
+		// Record explicit canonical sbt build roots emitted on components whose
+		// dependency occurrence comes from an auxiliary/meta-build file (e.g.
+		// project/build.sbt when the enclosing build.sbt emits no dependencies).
+		if comp.Properties != nil {
+			for _, prop := range *comp.Properties {
+				if prop.Name != sbtBuildRootProperty || prop.Value == "" {
+					continue
+				}
+				recordSbtRootDir(prop.Value, sbtRootDirs)
+				slashed := path.Clean(strings.ReplaceAll(prop.Value, "\\", "/"))
+				if path.Base(slashed) == string(FileTypeBuildSbt) {
+					addBuildFile(prop.Value, filterSet, seen, grouped)
+				}
+			}
+		}
+
 		if comp.Evidence == nil || comp.Evidence.Occurrences == nil {
 			continue
 		}
@@ -294,6 +310,11 @@ const mavenParentPomProperty = "datadog:maven-parent-pom"
 // internal/output/sbom/models.go; kept here to avoid an internal→pkg import
 // cycle.
 const mavenPackageProperty = "datadog:maven-package"
+
+// sbtBuildRootProperty is set on sbt library components whose dependency
+// declaration lives in an auxiliary or meta-build file (such as project/build.sbt),
+// carrying the repo-relative path of the canonical sbt build root.
+const sbtBuildRootProperty = "datadog:sbt-build-root"
 
 // parseArtifactID extracts an ecosystem-specific artifact identifier from a
 // purl string. For purls with a namespace (e.g. Maven, npm) it returns
