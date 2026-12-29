@@ -16847,6 +16847,1010 @@ Warning: `parsers` exists as both a subcommand of datadog-sbom-generator and as 
 
 ---
 
+[TestRun_Sbt/hybrid-java-scala - 1]
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "group": "datadog",
+          "name": "datadog-sbom-generator",
+          "version": "set at build time, see .goreleaser.yml ldflags section"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:maven/com.google.guava/guava@33.0.0-jre",
+      "type": "library",
+      "name": "com.google.guava:guava",
+      "version": "33.0.0-jre",
+      "purl": "pkg:maven/com.google.guava/guava@33.0.0-jre",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Maven"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"pom-delegated/pom.xml/",/"line_start/":7,/"line_end/":11,/"column_start/":5,/"column_end/":18,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"pom-delegated/pom.xml/",/"line_start/":8,/"line_end/":8,/"column_start/":16,/"column_end/":32,/"role/":/"manifest/"},/"name/":{/"file_name/":/"pom-delegated/pom.xml/",/"line_start/":9,/"line_end/":9,/"column_start/":19,/"column_end/":24,/"role/":/"manifest/"},/"version/":{/"file_name/":/"pom-delegated/pom.xml/",/"line_start/":10,/"line_end/":10,/"column_start/":16,/"column_end/":26,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.apache.commons/commons-lang3@3.14.0",
+      "type": "library",
+      "name": "org.apache.commons:commons-lang3",
+      "version": "3.14.0",
+      "purl": "pkg:maven/org.apache.commons/commons-lang3@3.14.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Maven"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"maven-service/pom.xml/",/"line_start/":7,/"line_end/":11,/"column_start/":5,/"column_end/":18,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"maven-service/pom.xml/",/"line_start/":8,/"line_end/":8,/"column_start/":16,/"column_end/":34,/"role/":/"manifest/"},/"name/":{/"file_name/":/"maven-service/pom.xml/",/"line_start/":9,/"line_end/":9,/"column_start/":19,/"column_end/":32,/"role/":/"manifest/"},/"version/":{/"file_name/":/"maven-service/pom.xml/",/"line_start/":10,/"line_end/":10,/"column_start/":16,/"column_end/":22,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.scala-lang/scala-library@2.13.14",
+      "type": "library",
+      "name": "org.scala-lang:scala-library",
+      "version": "2.13.14",
+      "purl": "pkg:maven/org.scala-lang/scala-library@2.13.14",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":17,/"column_end/":26,/"role/":/"manifest/"},/"version/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":17,/"column_end/":26,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.typelevel/cats-core_2.13@2.12.0",
+      "type": "library",
+      "name": "org.typelevel:cats-core_2.13",
+      "version": "2.12.0",
+      "purl": "pkg:maven/org.typelevel/cats-core_2.13@2.12.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":24,/"column_end/":65,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":24,/"column_end/":39,/"role/":/"manifest/"},/"name/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":43,/"column_end/":54,/"role/":/"manifest/"},/"version/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":57,/"column_end/":65,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    }
+  ]
+}
+
+---
+
+[TestRun_Sbt/hybrid-java-scala - 2]
+
+---
+
+[TestRun_Sbt/hybrid-java-scala_filtered_by_scala_language - 1]
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "group": "datadog",
+          "name": "datadog-sbom-generator",
+          "version": "set at build time, see .goreleaser.yml ldflags section"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:maven/org.scala-lang/scala-library@2.13.14",
+      "type": "library",
+      "name": "org.scala-lang:scala-library",
+      "version": "2.13.14",
+      "purl": "pkg:maven/org.scala-lang/scala-library@2.13.14",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":17,/"column_end/":26,/"role/":/"manifest/"},/"version/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":17,/"column_end/":26,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.typelevel/cats-core_2.13@2.12.0",
+      "type": "library",
+      "name": "org.typelevel:cats-core_2.13",
+      "version": "2.12.0",
+      "purl": "pkg:maven/org.typelevel/cats-core_2.13@2.12.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":24,/"column_end/":65,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":24,/"column_end/":39,/"role/":/"manifest/"},/"name/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":43,/"column_end/":54,/"role/":/"manifest/"},/"version/":{/"file_name/":/"scala-service/build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":57,/"column_end/":65,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    }
+  ]
+}
+
+---
+
+[TestRun_Sbt/hybrid-java-scala_filtered_by_scala_language - 2]
+
+---
+
+[TestRun_Sbt/multi-module - 1]
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "group": "datadog",
+          "name": "datadog-sbom-generator",
+          "version": "set at build time, see .goreleaser.yml ldflags section"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:maven/org.http4s/http4s-dsl_2.13@0.23.27",
+      "type": "library",
+      "name": "org.http4s:http4s-dsl_2.13",
+      "version": "0.23.27",
+      "purl": "pkg:maven/org.http4s/http4s-dsl_2.13@0.23.27",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        },
+        {
+          "name": "datadog:sbt-build-root",
+          "value": "build.sbt"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":11,/"line_end/":11,/"column_start/":5,/"column_end/":49,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":11,/"line_end/":11,/"column_start/":5,/"column_end/":17,/"role/":/"manifest/"},/"name/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":11,/"line_end/":11,/"column_start/":21,/"column_end/":33,/"role/":/"manifest/"},/"version/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":5,/"line_end/":5,/"column_start/":23,/"column_end/":32,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.http4s/http4s-ember-server_2.13@0.23.27",
+      "type": "library",
+      "name": "org.http4s:http4s-ember-server_2.13",
+      "version": "0.23.27",
+      "purl": "pkg:maven/org.http4s/http4s-ember-server_2.13@0.23.27",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        },
+        {
+          "name": "datadog:sbt-build-root",
+          "value": "build.sbt"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":12,/"line_end/":12,/"column_start/":5,/"column_end/":58,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":12,/"line_end/":12,/"column_start/":5,/"column_end/":17,/"role/":/"manifest/"},/"name/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":12,/"line_end/":12,/"column_start/":21,/"column_end/":42,/"role/":/"manifest/"},/"version/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":5,/"line_end/":5,/"column_start/":23,/"column_end/":32,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.scala-lang/scala-library@2.13.14",
+      "type": "library",
+      "name": "org.scala-lang:scala-library",
+      "version": "2.13.14",
+      "purl": "pkg:maven/org.scala-lang/scala-library@2.13.14",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":29,/"column_end/":38,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":29,/"column_end/":38,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.scalatest/scalatest_2.13@3.2.19",
+      "type": "library",
+      "name": "org.scalatest:scalatest_2.13",
+      "version": "3.2.19",
+      "purl": "pkg:maven/org.scalatest/scalatest_2.13@3.2.19",
+      "properties": [
+        {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":26,/"column_end/":48,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":8,/"line_end/":8,/"column_start/":19,/"column_end/":34,/"role/":/"manifest/"},/"name/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":8,/"line_end/":8,/"column_start/":38,/"column_end/":49,/"role/":/"manifest/"},/"version/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":8,/"line_end/":8,/"column_start/":52,/"column_end/":60,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.typelevel/cats-core_2.13@2.12.0",
+      "type": "library",
+      "name": "org.typelevel:cats-core_2.13",
+      "version": "2.12.0",
+      "purl": "pkg:maven/org.typelevel/cats-core_2.13@2.12.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":10,/"line_end/":10,/"column_start/":28,/"column_end/":49,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":7,/"line_end/":7,/"column_start/":18,/"column_end/":33,/"role/":/"manifest/"},/"name/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":7,/"line_end/":7,/"column_start/":37,/"column_end/":48,/"role/":/"manifest/"},/"version/":{/"file_name/":/"project/Dependencies.scala/",/"line_start/":4,/"line_end/":4,/"column_start/":21,/"column_end/":29,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    }
+  ]
+}
+
+---
+
+[TestRun_Sbt/multi-module - 2]
+
+---
+
+[TestRun_Sbt/scala3-sbt2 - 1]
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "group": "datadog",
+          "name": "datadog-sbom-generator",
+          "version": "set at build time, see .goreleaser.yml ldflags section"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:maven/com.eed3si9n/sbt-assembly_sbt2_3@2.3.0",
+      "type": "library",
+      "name": "com.eed3si9n:sbt-assembly_sbt2_3",
+      "version": "2.3.0",
+      "purl": "pkg:maven/com.eed3si9n/sbt-assembly_sbt2_3@2.3.0",
+      "properties": [
+        {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        },
+        {
+          "name": "datadog:sbt-build-root",
+          "value": "build.sbt"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":1,/"column_end/":56,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":14,/"column_end/":28,/"role/":/"manifest/"},/"name/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":31,/"column_end/":45,/"role/":/"manifest/"},/"version/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":48,/"column_end/":55,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/com.example/legacy-lib_2.13@1.2.0",
+      "type": "library",
+      "name": "com.example:legacy-lib_2.13",
+      "version": "1.2.0",
+      "purl": "pkg:maven/com.example/legacy-lib_2.13@1.2.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":7,/"line_end/":7,/"column_start/":7,/"column_end/":80,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":7,/"line_end/":7,/"column_start/":8,/"column_end/":21,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":7,/"line_end/":7,/"column_start/":25,/"column_end/":37,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":7,/"line_end/":7,/"column_start/":40,/"column_end/":47,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/io.circe/circe-core_3@0.14.9",
+      "type": "library",
+      "name": "io.circe:circe-core_3",
+      "version": "0.14.9",
+      "purl": "pkg:maven/io.circe/circe-core_3@0.14.9",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        },
+        {
+          "name": "datadog:sbt-build-root",
+          "value": "build.sbt"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"project/Shared.scala/",/"line_start/":6,/"line_end/":6,/"column_start/":30,/"column_end/":71,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"project/Shared.scala/",/"line_start/":6,/"line_end/":6,/"column_start/":30,/"column_end/":40,/"role/":/"manifest/"},/"name/":{/"file_name/":/"project/Shared.scala/",/"line_start/":6,/"line_end/":6,/"column_start/":44,/"column_end/":56,/"role/":/"manifest/"},/"version/":{/"file_name/":/"project/Shared.scala/",/"line_start/":2,/"line_end/":2,/"column_start/":22,/"column_end/":30,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.scala-lang/scala3-library_3@3.3.3",
+      "type": "library",
+      "name": "org.scala-lang:scala3-library_3",
+      "version": "3.3.3",
+      "purl": "pkg:maven/org.scala-lang/scala3-library_3@3.3.3",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":29,/"column_end/":36,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":29,/"column_end/":36,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.scalameta/munit_3@1.0.0",
+      "type": "library",
+      "name": "org.scalameta:munit_3",
+      "version": "1.0.0",
+      "purl": "pkg:maven/org.scalameta/munit_3@1.0.0",
+      "properties": [
+        {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":8,/"line_end/":8,/"column_start/":7,/"column_end/":50,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":8,/"line_end/":8,/"column_start/":7,/"column_end/":22,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":8,/"line_end/":8,/"column_start/":26,/"column_end/":33,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":8,/"line_end/":8,/"column_start/":36,/"column_end/":43,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.typelevel/kittens_3@3.3.0",
+      "type": "library",
+      "name": "org.typelevel:kittens_3",
+      "version": "3.3.0",
+      "purl": "pkg:maven/org.typelevel/kittens_3@3.3.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":15,/"line_end/":15,/"column_start/":28,/"column_end/":67,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":15,/"line_end/":15,/"column_start/":28,/"column_end/":43,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":15,/"line_end/":15,/"column_start/":48,/"column_end/":57,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":15,/"line_end/":15,/"column_start/":60,/"column_end/":67,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.typelevel/kittens_sjs1_3@3.3.0",
+      "type": "library",
+      "name": "org.typelevel:kittens_sjs1_3",
+      "version": "3.3.0",
+      "purl": "pkg:maven/org.typelevel/kittens_sjs1_3@3.3.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":15,/"line_end/":15,/"column_start/":28,/"column_end/":67,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":15,/"line_end/":15,/"column_start/":28,/"column_end/":43,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":15,/"line_end/":15,/"column_start/":48,/"column_end/":57,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":15,/"line_end/":15,/"column_start/":60,/"column_end/":67,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    }
+  ]
+}
+
+---
+
+[TestRun_Sbt/scala3-sbt2 - 2]
+
+---
+
+[TestRun_Sbt/single-module - 1]
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "group": "datadog",
+          "name": "datadog-sbom-generator",
+          "version": "set at build time, see .goreleaser.yml ldflags section"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:maven/ch.qos.logback/logback-classic@1.5.6",
+      "type": "library",
+      "name": "ch.qos.logback:logback-classic",
+      "version": "1.5.6",
+      "purl": "pkg:maven/ch.qos.logback/logback-classic@1.5.6",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":10,/"line_end/":10,/"column_start/":3,/"column_end/":59,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":10,/"line_end/":10,/"column_start/":3,/"column_end/":19,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":10,/"line_end/":10,/"column_start/":22,/"column_end/":39,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":10,/"line_end/":10,/"column_start/":42,/"column_end/":49,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/com.eed3si9n/sbt-assembly_2.12_1.0@2.3.0",
+      "type": "library",
+      "name": "com.eed3si9n:sbt-assembly_2.12_1.0",
+      "version": "2.3.0",
+      "purl": "pkg:maven/com.eed3si9n/sbt-assembly_2.12_1.0@2.3.0",
+      "properties": [
+        {
+          "name": "datadog:exclusion",
+          "value": "commons-logging:commons-logging"
+        },
+        {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        },
+        {
+          "name": "datadog:sbt-build-root",
+          "value": "build.sbt"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":1,/"column_end/":104,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":15,/"column_end/":29,/"role/":/"manifest/"},/"name/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":32,/"column_end/":46,/"role/":/"manifest/"},/"version/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":1,/"line_end/":1,/"column_start/":49,/"column_end/":56,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.17.2#version-constraint",
+      "type": "library",
+      "name": "com.fasterxml.jackson.core:jackson-databind",
+      "version": "2.17.2",
+      "purl": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.17.2",
+      "properties": [
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:version-constraint",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":17,/"line_end/":17,/"column_start/":24,/"column_end/":84,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":17,/"line_end/":17,/"column_start/":24,/"column_end/":52,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":17,/"line_end/":17,/"column_start/":55,/"column_end/":73,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":17,/"line_end/":17,/"column_start/":76,/"column_end/":84,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/com.google.guava/guava@33.0.0-jre",
+      "type": "library",
+      "name": "com.google.guava:guava",
+      "version": "33.0.0-jre",
+      "purl": "pkg:maven/com.google.guava/guava@33.0.0-jre",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":7,/"line_end/":7,/"column_start/":3,/"column_end/":46,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":7,/"line_end/":7,/"column_start/":3,/"column_end/":21,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":7,/"line_end/":7,/"column_start/":24,/"column_end/":31,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":7,/"line_end/":7,/"column_start/":34,/"column_end/":46,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/jakarta.servlet/jakarta.servlet-api@6.0.0",
+      "type": "library",
+      "name": "jakarta.servlet:jakarta.servlet-api",
+      "version": "6.0.0",
+      "purl": "pkg:maven/jakarta.servlet/jakarta.servlet-api@6.0.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":11,/"line_end/":11,/"column_start/":3,/"column_end/":65,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":11,/"line_end/":11,/"column_start/":3,/"column_end/":20,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":11,/"line_end/":11,/"column_start/":23,/"column_end/":44,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":11,/"line_end/":11,/"column_start/":47,/"column_end/":54,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.apache.httpcomponents/httpclient@4.5.14",
+      "type": "library",
+      "name": "org.apache.httpcomponents:httpclient",
+      "version": "4.5.14",
+      "purl": "pkg:maven/org.apache.httpcomponents/httpclient@4.5.14",
+      "properties": [
+        {
+          "name": "datadog:exclusion",
+          "value": "commons-logging:commons-logging"
+        },
+        {
+          "name": "datadog:exclusion",
+          "value": "log4j:*"
+        },
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":12,/"line_end/":14,/"column_start/":3,/"column_end/":55,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":12,/"line_end/":12,/"column_start/":4,/"column_end/":31,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":12,/"line_end/":12,/"column_start/":34,/"column_end/":46,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":12,/"line_end/":12,/"column_start/":49,/"column_end/":57,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.scala-lang/scala-library@2.13.14",
+      "type": "library",
+      "name": "org.scala-lang:scala-library",
+      "version": "2.13.14",
+      "purl": "pkg:maven/org.scala-lang/scala-library@2.13.14",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":17,/"column_end/":26,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":17,/"column_end/":26,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.scalatest/scalatest_2.13@3.2.19",
+      "type": "library",
+      "name": "org.scalatest:scalatest_2.13",
+      "version": "3.2.19",
+      "purl": "pkg:maven/org.scalatest/scalatest_2.13@3.2.19",
+      "properties": [
+        {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":9,/"line_end/":9,/"column_start/":3,/"column_end/":51,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":9,/"line_end/":9,/"column_start/":3,/"column_end/":18,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":9,/"line_end/":9,/"column_start/":22,/"column_end/":33,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":9,/"line_end/":9,/"column_start/":36,/"column_end/":44,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.slf4j/slf4j-api@2.0.16",
+      "type": "library",
+      "name": "org.slf4j:slf4j-api",
+      "version": "2.0.16",
+      "purl": "pkg:maven/org.slf4j/slf4j-api@2.0.16",
+      "properties": [
+        {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        },
+        {
+          "name": "datadog:sbt-build-root",
+          "value": "build.sbt"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":24,/"column_end/":60,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":24,/"column_end/":35,/"role/":/"manifest/"},/"name/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":38,/"column_end/":49,/"role/":/"manifest/"},/"version/":{/"file_name/":/"project/plugins.sbt/",/"line_start/":2,/"line_end/":2,/"column_start/":52,/"column_end/":60,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.typelevel/cats-core_2.13@2.12.0",
+      "type": "library",
+      "name": "org.typelevel:cats-core_2.13",
+      "version": "2.12.0",
+      "purl": "pkg:maven/org.typelevel/cats-core_2.13@2.12.0",
+      "properties": [
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":8,/"line_end/":8,/"column_start/":3,/"column_end/":44,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":8,/"line_end/":8,/"column_start/":3,/"column_end/":18,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":8,/"line_end/":8,/"column_start/":22,/"column_end/":33,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":8,/"line_end/":8,/"column_start/":36,/"column_end/":44,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:maven/org.typelevel/kind-projector_2.13.14@0.13.3",
+      "type": "library",
+      "name": "org.typelevel:kind-projector_2.13.14",
+      "version": "0.13.3",
+      "purl": "pkg:maven/org.typelevel/kind-projector_2.13.14@0.13.3",
+      "properties": [
+        {
+          "name": "datadog:is-dev",
+          "value": "true"
+        },
+        {
+          "name": "datadog:is-direct",
+          "value": "true"
+        },
+        {
+          "name": "datadog:package-manager",
+          "value": "Sbt"
+        },
+        {
+          "name": "datadog:requires-transitive-enrichment",
+          "value": "true"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "{/"block/":{/"file_name/":/"build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":1,/"column_end/":90,/"role/":/"manifest/"},/"namespace/":{/"file_name/":/"build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":19,/"column_end/":34,/"role/":/"manifest/"},/"name/":{/"file_name/":/"build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":38,/"column_end/":54,/"role/":/"manifest/"},/"version/":{/"file_name/":/"build.sbt/",/"line_start/":4,/"line_end/":4,/"column_start/":57,/"column_end/":65,/"role/":/"manifest/"}}"
+          }
+        ]
+      }
+    }
+  ]
+}
+
+---
+
+[TestRun_Sbt/single-module - 2]
+
+---
+
 [TestRun_SubCommands/scan_with_a_flag - 1]
 {
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",

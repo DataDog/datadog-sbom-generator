@@ -726,3 +726,232 @@ func TestRun_ParsersList(t *testing.T) {
 		exit: 0,
 	})
 }
+
+func decodeCycloneDXBOM(t *testing.T, stdout string) cyclonedx.BOM {
+	t.Helper()
+
+	var bom cyclonedx.BOM
+	require.NoError(t, json.NewDecoder(strings.NewReader(stdout)).Decode(&bom))
+	assert.Equal(t, cyclonedx.SpecVersion1_5, bom.SpecVersion)
+
+	return bom
+}
+
+func libraryComponentsByBOMRef(bom cyclonedx.BOM) map[string]cyclonedx.Component {
+	components := make(map[string]cyclonedx.Component)
+	if bom.Components == nil {
+		return components
+	}
+	for _, comp := range *bom.Components {
+		if comp.Type == cyclonedx.ComponentTypeLibrary {
+			components[comp.BOMRef] = comp
+		}
+	}
+
+	return components
+}
+
+func componentPropertyValues(comp cyclonedx.Component, name string) []string {
+	var values []string
+	if comp.Properties == nil {
+		return values
+	}
+	for _, prop := range *comp.Properties {
+		if prop.Name == name {
+			values = append(values, prop.Value)
+		}
+	}
+
+	return values
+}
+
+func componentLocations(t *testing.T, comp cyclonedx.Component) []map[string]map[string]any {
+	t.Helper()
+
+	if comp.Evidence == nil || comp.Evidence.Occurrences == nil {
+		return nil
+	}
+	locs := make([]map[string]map[string]any, 0, len(*comp.Evidence.Occurrences))
+	for _, occ := range *comp.Evidence.Occurrences {
+		var parsed map[string]map[string]any
+		require.NoError(t, json.Unmarshal([]byte(occ.Location), &parsed))
+		locs = append(locs, parsed)
+	}
+
+	return locs
+}
+
+func assertSbtLibraryComponent(t *testing.T, comps map[string]cyclonedx.Component, bomRef, wantFile string, wantDev bool) cyclonedx.Component {
+	t.Helper()
+
+	comp, ok := comps[bomRef]
+	require.True(t, ok, "expected component %s", bomRef)
+	assert.True(t, strings.HasPrefix(comp.PackageURL, "pkg:maven/"), "expected pkg:maven PURL for %s, got %s", bomRef, comp.PackageURL)
+	assert.Equal(t, []string{"Sbt"}, componentPropertyValues(comp, "datadog:package-manager"))
+
+	if wantDev {
+		assert.Equal(t, []string{"true"}, componentPropertyValues(comp, "datadog:is-dev"), "expected %s to be dev", bomRef)
+	} else {
+		assert.Empty(t, componentPropertyValues(comp, "datadog:is-dev"), "expected %s not to be dev", bomRef)
+	}
+
+	locs := componentLocations(t, comp)
+	require.NotEmpty(t, locs, "expected evidence location for %s", bomRef)
+	assert.Equal(t, wantFile, locs[0]["block"]["file_name"])
+	assert.Equal(t, "manifest", locs[0]["block"]["role"])
+
+	return comp
+}
+
+func TestRun_Sbt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		args   []string
+		verify func(t *testing.T, bom cyclonedx.BOM)
+	}{
+		{
+			name: "single-module",
+			args: []string{"", "--format=cyclonedx-1-5", "--pretty", "./fixtures/integration-sbt/single-module"},
+			verify: func(t *testing.T, bom cyclonedx.BOM) {
+				t.Helper()
+
+				comps := libraryComponentsByBOMRef(bom)
+				assert.Len(t, comps, 11)
+
+				scalaLib := assertSbtLibraryComponent(t, comps, "pkg:maven/org.scala-lang/scala-library@2.13.14", "build.sbt", false)
+				assert.Equal(t, []string{"true"}, componentPropertyValues(scalaLib, "datadog:is-direct"))
+
+				assertSbtLibraryComponent(t, comps, "pkg:maven/com.google.guava/guava@33.0.0-jre", "build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.typelevel/cats-core_2.13@2.12.0", "build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.scalatest/scalatest_2.13@3.2.19", "build.sbt", true)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/ch.qos.logback/logback-classic@1.5.6", "build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/jakarta.servlet/jakarta.servlet-api@6.0.0", "build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.typelevel/kind-projector_2.13.14@0.13.3", "build.sbt", true)
+
+				httpClient := assertSbtLibraryComponent(t, comps, "pkg:maven/org.apache.httpcomponents/httpclient@4.5.14", "build.sbt", false)
+				assert.Equal(t, []string{"commons-logging:commons-logging", "log4j:*"}, componentPropertyValues(httpClient, "datadog:exclusion"))
+
+				assembly := assertSbtLibraryComponent(t, comps, "pkg:maven/com.eed3si9n/sbt-assembly_2.12_1.0@2.3.0", "project/plugins.sbt", true)
+				assert.Equal(t, []string{"commons-logging:commons-logging"}, componentPropertyValues(assembly, "datadog:exclusion"))
+				assert.Equal(t, []string{"build.sbt"}, componentPropertyValues(assembly, "datadog:sbt-build-root"))
+
+				metaSlf4j := assertSbtLibraryComponent(t, comps, "pkg:maven/org.slf4j/slf4j-api@2.0.16", "project/plugins.sbt", true)
+				assert.Equal(t, []string{"build.sbt"}, componentPropertyValues(metaSlf4j, "datadog:sbt-build-root"))
+
+				overrideComp := assertSbtLibraryComponent(t, comps, "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.17.2#version-constraint", "build.sbt", false)
+				assert.Equal(t, "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.17.2", overrideComp.PackageURL)
+				assert.Equal(t, []string{"true"}, componentPropertyValues(overrideComp, "datadog:version-constraint"))
+				assert.Empty(t, componentPropertyValues(overrideComp, "datadog:is-direct"))
+			},
+		},
+		{
+			name: "multi-module",
+			args: []string{"", "--format=cyclonedx-1-5", "--pretty", "./fixtures/integration-sbt/multi-module"},
+			verify: func(t *testing.T, bom cyclonedx.BOM) {
+				t.Helper()
+
+				comps := libraryComponentsByBOMRef(bom)
+				assert.Len(t, comps, 5)
+
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.scala-lang/scala-library@2.13.14", "build.sbt", false)
+
+				cats := assertSbtLibraryComponent(t, comps, "pkg:maven/org.typelevel/cats-core_2.13@2.12.0", "build.sbt", false)
+				catsLocs := componentLocations(t, cats)
+				assert.Equal(t, "project/Dependencies.scala", catsLocs[0]["name"]["file_name"])
+				assert.Equal(t, "project/Dependencies.scala", catsLocs[0]["version"]["file_name"])
+
+				http4sDsl := assertSbtLibraryComponent(t, comps, "pkg:maven/org.http4s/http4s-dsl_2.13@0.23.27", "project/Dependencies.scala", false)
+				assert.Equal(t, []string{"build.sbt"}, componentPropertyValues(http4sDsl, "datadog:sbt-build-root"))
+
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.http4s/http4s-ember-server_2.13@0.23.27", "project/Dependencies.scala", false)
+
+				scalatest := assertSbtLibraryComponent(t, comps, "pkg:maven/org.scalatest/scalatest_2.13@3.2.19", "build.sbt", true)
+				scalatestLocs := componentLocations(t, scalatest)
+				assert.Equal(t, "project/Dependencies.scala", scalatestLocs[0]["name"]["file_name"])
+			},
+		},
+		{
+			name: "scala3-sbt2",
+			args: []string{"", "--format=cyclonedx-1-5", "--pretty", "./fixtures/integration-sbt/scala3-sbt2"},
+			verify: func(t *testing.T, bom cyclonedx.BOM) {
+				t.Helper()
+
+				comps := libraryComponentsByBOMRef(bom)
+				assert.Len(t, comps, 7)
+
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.scala-lang/scala3-library_3@3.3.3", "build.sbt", false)
+
+				circe := assertSbtLibraryComponent(t, comps, "pkg:maven/io.circe/circe-core_3@0.14.9", "project/Shared.scala", false)
+				assert.Equal(t, []string{"build.sbt"}, componentPropertyValues(circe, "datadog:sbt-build-root"))
+
+				assertSbtLibraryComponent(t, comps, "pkg:maven/com.example/legacy-lib_2.13@1.2.0", "build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.scalameta/munit_3@1.0.0", "build.sbt", true)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.typelevel/kittens_3@3.3.0", "build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.typelevel/kittens_sjs1_3@3.3.0", "build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/com.eed3si9n/sbt-assembly_sbt2_3@2.3.0", "project/plugins.sbt", true)
+			},
+		},
+		{
+			name: "hybrid-java-scala",
+			args: []string{"", "--format=cyclonedx-1-5", "--pretty", "./fixtures/integration-sbt/hybrid-java-scala"},
+			verify: func(t *testing.T, bom cyclonedx.BOM) {
+				t.Helper()
+
+				comps := libraryComponentsByBOMRef(bom)
+				assert.Len(t, comps, 4)
+
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.typelevel/cats-core_2.13@2.12.0", "scala-service/build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.scala-lang/scala-library@2.13.14", "scala-service/build.sbt", false)
+
+				for ref, wantFile := range map[string]string{
+					"pkg:maven/org.apache.commons/commons-lang3@3.14.0": "maven-service/pom.xml",
+					"pkg:maven/com.google.guava/guava@33.0.0-jre":       "pom-delegated/pom.xml",
+				} {
+					comp, ok := comps[ref]
+					require.True(t, ok, "expected Maven component %s", ref)
+					assert.Equal(t, []string{"Maven"}, componentPropertyValues(comp, "datadog:package-manager"))
+					locs := componentLocations(t, comp)
+					require.NotEmpty(t, locs)
+					assert.Equal(t, wantFile, locs[0]["block"]["file_name"])
+				}
+
+				assert.NotContains(t, comps, "pkg:maven/com.example/skipped-by-pom-build_2.13@1.0.0")
+			},
+		},
+		{
+			name: "hybrid-java-scala filtered by scala language",
+			args: []string{"", "--format=cyclonedx-1-5", "--pretty", "--enable-parsers=scala", "./fixtures/integration-sbt/hybrid-java-scala"},
+			verify: func(t *testing.T, bom cyclonedx.BOM) {
+				t.Helper()
+
+				comps := libraryComponentsByBOMRef(bom)
+				assert.Len(t, comps, 2)
+
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.typelevel/cats-core_2.13@2.12.0", "scala-service/build.sbt", false)
+				assertSbtLibraryComponent(t, comps, "pkg:maven/org.scala-lang/scala-library@2.13.14", "scala-service/build.sbt", false)
+				assert.NotContains(t, comps, "pkg:maven/org.apache.commons/commons-lang3@3.14.0")
+				assert.NotContains(t, comps, "pkg:maven/com.google.guava/guava@33.0.0-jre")
+				assert.NotContains(t, comps, "pkg:maven/com.example/skipped-by-pom-build_2.13@1.0.0")
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			stdoutBuf := &bytes.Buffer{}
+			stderrBuf := &bytes.Buffer{}
+			ec := run(tt.args, stdoutBuf, stderrBuf)
+			require.Equal(t, 0, ec, "cli exited with code %d, stderr: %s", ec, stderrBuf.String())
+
+			testutility.NewSnapshot().MatchText(t, normalizeStdStream(t, stdoutBuf))
+			testutility.NewSnapshot().MatchText(t, normalizeStdStream(t, stderrBuf))
+
+			bom := decodeCycloneDXBOM(t, stdoutBuf.String())
+			tt.verify(t, bom)
+		})
+	}
+}
