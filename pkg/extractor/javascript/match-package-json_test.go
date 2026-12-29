@@ -4,6 +4,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DataDog/datadog-sbom-generator/internal/testutility"
@@ -365,6 +367,75 @@ func TestPackageJSONMatcher_Match_WorkspaceOrderIsDeterministic(t *testing.T) {
 					t.FailNow()
 				}
 			}
+		})
+	}
+}
+
+func TestPackageJSONMatcher_Match_EveryDeclaringPackageJSON(t *testing.T) {
+	t.Parallel()
+
+	// The root package.json and both workspaces declare semver@^7.3.2, workspace "b" as a dev dependency:
+	// each of them must get its own location.
+	tests := []struct {
+		name     string
+		lockfile string
+		parse    func(string) ([]extractor.PackageDetails, error)
+		rootLine int
+	}{
+		{name: "npm", lockfile: "workspace-root-and-workspaces-same-lib/package-lock.json", parse: javascript.ParseNpmLock, rootLine: 9},
+		{name: "yarn v1", lockfile: "workspace-root-and-workspaces-same-lib/yarn-v1.lock", parse: javascript.ParseYarnLock, rootLine: 9},
+		{name: "yarn v1 with object-form workspaces", lockfile: "workspace-object-form/yarn-v1.lock", parse: javascript.ParseYarnLock, rootLine: 12},
+		{name: "yarn berry", lockfile: "workspace-root-and-workspaces-same-lib/yarn.lock", parse: javascript.ParseYarnLock, rootLine: 9},
+		{name: "pnpm", lockfile: "workspace-root-and-workspaces-same-lib/pnpm-lock.yaml", parse: javascript.ParsePnpmLock, rootLine: 9},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			lockfile, err := filepath.Abs(filepath.FromSlash("../fixtures/package-json/" + tt.lockfile))
+			if err != nil {
+				t.Fatalf("Got unexpected error: %v", err)
+			}
+			packages, err := tt.parse(lockfile)
+			if err != nil {
+				t.Fatalf("Got unexpected error: %v", err)
+			}
+			sourceFile, err := extractor.OpenLocalDepFile(filepath.Join(filepath.Dir(lockfile), "package.json"))
+			if err != nil {
+				t.Fatalf("Got unexpected error: %v", err)
+			}
+			err = packageJSONMatcher.Match(sourceFile, packages, testutil.GetTestContext())
+			if err != nil {
+				t.Fatalf("Got unexpected error: %v", err)
+			}
+
+			type declaration struct {
+				file string
+				line int
+			}
+			wantDepGroup := map[string]string{"package.json": "prod", "packages/a/package.json": "prod", "packages/b/package.json": "dev"}
+			var declarations []declaration
+			for _, pkg := range packages {
+				if pkg.Name != "semver" {
+					continue
+				}
+				assert.Equal(t, models.LocationRoleManifest, pkg.LocationRole)
+				file, err := filepath.Rel(filepath.Dir(lockfile), pkg.BlockLocation.Filename)
+				if err != nil {
+					t.Fatalf("Got unexpected error: %v", err)
+				}
+				file = filepath.ToSlash(file)
+				assert.Contains(t, pkg.DepGroups, wantDepGroup[file], file)
+				declarations = append(declarations, declaration{file: file, line: pkg.BlockLocation.Line.Start})
+			}
+			slices.SortFunc(declarations, func(a, b declaration) int { return strings.Compare(a.file, b.file) })
+
+			assert.Equal(t, []declaration{
+				{file: "package.json", line: tt.rootLine},
+				{file: "packages/a/package.json", line: 5},
+				{file: "packages/b/package.json", line: 5},
+			}, declarations)
 		})
 	}
 }

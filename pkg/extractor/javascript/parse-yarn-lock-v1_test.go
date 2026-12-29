@@ -955,8 +955,8 @@ func TestParseYarnLock_v1_WorkspacesSameLibSameVersion(t *testing.T) {
 		t.Errorf("Got unexpected error: %v", err)
 	}
 
-	// Even tho
 	workspace1path := filepath.FromSlash(filepath.Join(dir, "../fixtures/package-json/workspace-same-lib-and-version/workspace-1/package.json"))
+	workspace2path := filepath.FromSlash(filepath.Join(dir, "../fixtures/package-json/workspace-same-lib-and-version/nested/workspace-2/package.json"))
 	testutil.ExpectPackages(t, packages, []extractor.PackageDetails{
 		{
 			Name:           "semver",
@@ -981,7 +981,33 @@ func TestParseYarnLock_v1_WorkspacesSameLibSameVersion(t *testing.T) {
 				Filename: workspace1path,
 			},
 			IsDirect:     true,
-			DepGroups:    []string{"prod", "prod"},
+			DepGroups:    []string{"prod"},
+			Dependencies: make([]*extractor.PackageDetails, 0),
+		},
+		{
+			Name:           "semver",
+			Version:        "7.7.3",
+			PackageManager: models.Yarn,
+			TargetVersions: []string{"^7.3.2"},
+			Ecosystem:      models.EcosystemNPM,
+			BlockLocation: models.FilePosition{
+				Line:     models.Position{Start: 5, End: 5},
+				Column:   models.Position{Start: 5, End: 23},
+				Filename: workspace2path,
+			},
+			LocationRole: models.LocationRoleManifest,
+			NameLocation: &models.FilePosition{
+				Line:     models.Position{Start: 5, End: 5},
+				Column:   models.Position{Start: 6, End: 12},
+				Filename: workspace2path,
+			},
+			VersionLocation: &models.FilePosition{
+				Line:     models.Position{Start: 5, End: 5},
+				Column:   models.Position{Start: 16, End: 22},
+				Filename: workspace2path,
+			},
+			IsDirect:     true,
+			DepGroups:    []string{"prod"},
 			Dependencies: make([]*extractor.PackageDetails, 0),
 		},
 	})

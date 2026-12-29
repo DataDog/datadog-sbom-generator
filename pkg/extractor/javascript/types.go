@@ -300,7 +300,7 @@ type PackageJSONMatcher struct {
 }
 
 type WorkspacePackageJSON struct {
-	Workspaces []string `json:"workspaces"`
+	Workspaces workspaceGlobs `json:"workspaces"`
 }
 
 /*
