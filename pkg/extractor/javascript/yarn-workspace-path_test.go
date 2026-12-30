@@ -25,6 +25,16 @@ func TestYarnWorkspacePath(t *testing.T) {
 			resolution: "local-lib@link:../../local-lib::locator=app%40workspace%3Apackages%2Fapp",
 			want:       "",
 		},
+		{
+			name:       "file dep: the parent is the declaring workspace, not this entry",
+			resolution: "local-lib@file:../../vendor/local-lib.tgz#1a2b3c::parent=app@workspace:packages/app",
+			want:       "",
+		},
+		{
+			name:       "scoped file dep: the parent is the declaring workspace, not this entry",
+			resolution: "@dd/local-lib@file:../../vendor/local-lib.tgz#1a2b3c::parent=@dd/app@workspace:packages/app",
+			want:       "",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
