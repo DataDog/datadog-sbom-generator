@@ -132,7 +132,11 @@ func groupYarnPackageLines(scanner *bufio.Scanner, lines []string) []YarnPackage
 // yarnWorkspacePath returns the workspace path from a resolution like "name@workspace:<path>", or "".
 // The entry key can't be used: it may only carry ranges such as workspace:*.
 func yarnWorkspacePath(resolution string) string {
-	_, path, _ := strings.Cut(resolution, yarnWorkspaceResolutionMarker)
+	name, path, _ := strings.Cut(resolution, yarnWorkspaceResolutionMarker)
+	if strings.LastIndex(name, "@") > 0 {
+		// More than a name, as in "name@file:<path>::parent=<workspace>@workspace:<path>": not a workspace
+		return ""
+	}
 
 	return path
 }
@@ -689,8 +693,8 @@ func (e YarnLockExtractor) Extract(f extractor.DepFile, context extractor.ScanCo
 		if yarnPackage.Name == "__metadata" {
 			continue
 		}
-		// Workspace packages have -use.local versions and workspace: resolutions
-		if strings.Contains(yarnPackage.Version, yarnLocalVersionMarker) || strings.Contains(yarnPackage.Resolution, yarnWorkspaceResolutionMarker) {
+		// Workspace packages have -use.local versions or workspace: resolutions
+		if strings.Contains(yarnPackage.Version, yarnLocalVersionMarker) || yarnPackage.WorkspacePath != "" {
 			workspaces = append(workspaces, yarnPackage)
 		} else {
 			allResolvedPackages = append(allResolvedPackages, yarnPackage)
@@ -739,12 +743,7 @@ func readYarnWorkspace(f extractor.DepFile, packageJSONPath string, workspacePat
 	}
 	defer file.Close()
 
-	var pkg struct {
-		Workspaces           workspaceGlobs    `json:"workspaces"`
-		Dependencies         map[string]string `json:"dependencies"`
-		DevDependencies      map[string]string `json:"devDependencies"`
-		OptionalDependencies map[string]string `json:"optionalDependencies"`
-	}
+	var pkg yarnWorkspacePackageJSON
 	if err := json.NewDecoder(file).Decode(&pkg); err != nil {
 		return YarnPackage{}, nil, false
 	}
