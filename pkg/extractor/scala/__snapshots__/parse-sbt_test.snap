@@ -1,4 +1,456 @@
 
+[TestParseSbt_Snapshots/build_plugins_and_compiler_plugins_reported_in_build_dev_group - 1]
+[
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "com.eed3si9n:sbt-assembly_2.12_1.0",
+    "version": "2.3.0",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "build"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 3,
+        "end": 3
+      },
+      "column": {
+        "start": 1,
+        "end": 112
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 1,
+        "end": 1
+      },
+      "column": {
+        "start": 23,
+        "end": 30
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 3,
+        "end": 3
+      },
+      "column": {
+        "start": 32,
+        "end": 46
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 3,
+        "end": 3
+      },
+      "column": {
+        "start": 15,
+        "end": 29
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true,
+    "exclusions": [
+      "commons-logging:commons-logging"
+    ]
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "com.github.sbt:sbt-ci-release_2.12_1.0",
+    "version": "1.5.12",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "build"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 1,
+        "end": 77
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 19,
+        "end": 27
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/PluginVersions.scala"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 33,
+        "end": 49
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 14,
+        "end": 30
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "com.github.sbt:sbt-native-packager_2.12_1.0",
+    "version": "1.10.4",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "build"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 1,
+        "end": 87
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 3,
+        "end": 3
+      },
+      "column": {
+        "start": 24,
+        "end": 32
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/PluginVersions.scala"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 33,
+        "end": 54
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 5,
+        "end": 5
+      },
+      "column": {
+        "start": 14,
+        "end": 30
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "com.olegpy:better-monadic-for_2.13",
+    "version": "0.3.1",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "build"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 3,
+        "end": 65
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 57,
+        "end": 64
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 34,
+        "end": 54
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 18,
+        "end": 30
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.scala-lang:scala-library",
+    "version": "2.13.14",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 17,
+        "end": 26
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 2,
+        "end": 2
+      },
+      "column": {
+        "start": 17,
+        "end": 26
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.slf4j:slf4j-api",
+    "version": "2.0.16",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "build"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 24,
+        "end": 60
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 52,
+        "end": 60
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 38,
+        "end": 49
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 7,
+        "end": 7
+      },
+      "column": {
+        "start": 24,
+        "end": 35
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/project/plugins.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.typelevel:cats-core_2.13",
+    "version": "2.12.0",
+    "ecosystem": "Maven",
+    "blockLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 3,
+        "end": 44
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 36,
+        "end": 44
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 22,
+        "end": 33
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 8,
+        "end": 8
+      },
+      "column": {
+        "start": 3,
+        "end": 18
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  },
+  {
+    "Source": {
+      "path": ""
+    },
+    "name": "org.typelevel:kind-projector_2.13.14",
+    "version": "0.13.3",
+    "ecosystem": "Maven",
+    "depGroups": [
+      "build"
+    ],
+    "blockLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 1,
+        "end": 90
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "locationRole": "manifest",
+    "versionLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 57,
+        "end": 65
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "nameLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 38,
+        "end": 54
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "namespaceLocation": {
+      "line": {
+        "start": 4,
+        "end": 4
+      },
+      "column": {
+        "start": 19,
+        "end": 34
+      },
+      "file_name": "<rootdir>/pkg/extractor/fixtures/sbt/plugins/build.sbt"
+    },
+    "packageManager": "Sbt",
+    "isDirect": true,
+    "requiresTransitiveEnrichment": true
+  }
+]
+---
+
 [TestParseSbt_Snapshots/malformed_sbt_and_scala_files_degrade_gracefully - 1]
 [
   {

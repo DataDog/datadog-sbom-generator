@@ -19,15 +19,24 @@ type BuildRoot struct {
 	TriggerFile       string
 	SbtFiles          []string
 	ProjectScalaFiles []string
+	ProjectSbtFiles   []string
 	BuildProperties   BuildProperties
 }
 
-// CollectBuildRoot gathers the root *.sbt files, project/*.scala files, and
-// project/build.properties metadata for a single sbt build root directory.
-// Meta-meta builds (project/project/) and project/plugins.sbt are intentionally excluded.
+// CollectBuildRoot gathers the root *.sbt files, project/*.scala files, project/*.sbt files,
+// and project/build.properties metadata for a single sbt build root directory.
+// Meta-meta builds (project/project/) are intentionally excluded.
 // Callers (the scanner walk in Phase 2) drive directory traversal so .gitignore,
 // --exclude, and per-file error isolation are preserved.
 func CollectBuildRoot(rootDir string) (BuildRoot, error) {
+	return collectBuildRoot(rootDir, nil)
+}
+
+func collectBuildRoot(rootDir string, isPathExcluded func(path string) bool) (BuildRoot, error) {
+	excluded := func(path string) bool {
+		return isPathExcluded != nil && isPathExcluded(path)
+	}
+
 	cleanDir := filepath.Clean(rootDir)
 	entries, err := os.ReadDir(cleanDir)
 	if err != nil {
@@ -45,7 +54,7 @@ func CollectBuildRoot(rootDir string) (BuildRoot, error) {
 			continue
 		}
 		fullPath := filepath.Join(cleanDir, name)
-		if !isRegularFile(fullPath) {
+		if excluded(fullPath) || !isRegularFile(fullPath) {
 			continue
 		}
 		root.SbtFiles = append(root.SbtFiles, fullPath)
@@ -62,18 +71,23 @@ func CollectBuildRoot(rootDir string) (BuildRoot, error) {
 		}
 		for _, entry := range projEntries {
 			name := entry.Name()
-			if !strings.HasSuffix(name, ".scala") {
-				continue
-			}
-			fullPath := filepath.Join(projectDir, name)
-			if isRegularFile(fullPath) {
-				root.ProjectScalaFiles = append(root.ProjectScalaFiles, fullPath)
+			switch {
+			case strings.HasSuffix(name, ".scala"):
+				fullPath := filepath.Join(projectDir, name)
+				if !excluded(fullPath) && isRegularFile(fullPath) {
+					root.ProjectScalaFiles = append(root.ProjectScalaFiles, fullPath)
+				}
+			case strings.HasSuffix(name, ".sbt"):
+				fullPath := filepath.Join(projectDir, name)
+				if !excluded(fullPath) && isRegularFile(fullPath) {
+					root.ProjectSbtFiles = append(root.ProjectSbtFiles, fullPath)
+				}
 			}
 		}
 	}
 
 	propsPath := filepath.Join(projectDir, buildPropertiesFileName)
-	if isRegularFile(propsPath) {
+	if !excluded(propsPath) && isRegularFile(propsPath) {
 		props, readErr := ReadBuildProperties(propsPath)
 		if readErr != nil {
 			return BuildRoot{}, readErr
@@ -97,6 +111,10 @@ func CollectBuildRoot(rootDir string) (BuildRoot, error) {
 // Ancestor checks never inspect directories above scanRoot. Callers (the scanner walk in
 // Phase 2) drive traversal so .gitignore, --exclude, and per-file error isolation apply.
 func IsBuildRootTrigger(path, scanRoot string) bool {
+	return isBuildRootTrigger(path, scanRoot, nil)
+}
+
+func isBuildRootTrigger(path, scanRoot string, isPathExcluded func(path string) bool) bool {
 	cleanPath := filepath.Clean(path)
 	rootDir, ok := candidateBuildRootDir(cleanPath)
 	if !ok {
@@ -110,7 +128,7 @@ func IsBuildRootTrigger(path, scanRoot string) bool {
 		return false
 	}
 
-	return !IsPomBuild(rootDir)
+	return !isPomBuild(rootDir, isPathExcluded)
 }
 
 func candidateBuildRootDir(cleanPath string) (string, bool) {

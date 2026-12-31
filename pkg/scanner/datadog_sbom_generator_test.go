@@ -439,15 +439,21 @@ func Test_DoScan_SbtBuildRoots(t *testing.T) {
 
 	writeFile(".gitignore", "ignored-app/\n")
 
-	// Main sbt build root (build.sbt + project/build.properties + project/Dependencies.scala + nested meta-build).
+	// Main sbt build root (build.sbt + project/build.properties + project/Dependencies.scala + meta-build + meta-meta build).
 	writeFile("project/build.properties", "sbt.version=1.10.7\n")
 	writeFile("project/Dependencies.scala", `
 object Dependencies {
   val catsCore = "org.typelevel" %% "cats-core" % "2.12.0"
 }
 `)
+	writeFile("project/plugins.sbt", `
+addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.0")
+`)
 	writeFile("project/build.sbt", `
 libraryDependencies += "com.meta" % "meta-only-dep" % "1.0.0"
+`)
+	writeFile("project/project/build.sbt", `
+libraryDependencies += "com.metameta" % "meta-meta-dep" % "1.0.0"
 `)
 	writeFile("build.sbt", `
 scalaVersion := "2.13.14"
@@ -501,8 +507,23 @@ libraryDependencies += "com.excluded" % "excluded-dep" % "1.0.0"
 	assert.Equal(t, "2.17.2", overridePkg.Package.Version)
 	assert.Equal(t, "true", overridePkg.Metadata[models.VersionConstraintMetadata])
 
-	// Meta-build, PomBuild, gitignored, and --exclude'd sub-roots must not be emitted.
-	assert.NotContains(t, got, "com.meta:meta-only-dep")
+	// Meta-build plugins and build-time libraryDependencies are reported under root build.sbt as dev dependencies.
+	assemblyPkg, ok := got["com.eed3si9n:sbt-assembly_2.12_1.0"]
+	require.True(t, ok, "expected sbt build plugin from project/plugins.sbt")
+	assert.Equal(t, "2.3.0", assemblyPkg.Package.Version)
+	assert.Equal(t, "true", assemblyPkg.Metadata[models.IsDevDependencyMetadata])
+	assert.Equal(t, "true", assemblyPkg.Metadata[models.IsDirectDependencyMetadata])
+	assert.Equal(t, "true", assemblyPkg.Metadata[models.RequiresTransitiveEnrichmentMetadata])
+	assert.Equal(t, "project/plugins.sbt", assemblyPkg.Locations[0].Block.Filename)
+
+	metaPkg, ok := got["com.meta:meta-only-dep"]
+	require.True(t, ok, "expected build-time libraryDependency from project/build.sbt")
+	assert.Equal(t, "1.0.0", metaPkg.Package.Version)
+	assert.Equal(t, "true", metaPkg.Metadata[models.IsDevDependencyMetadata])
+	assert.Equal(t, "project/build.sbt", metaPkg.Locations[0].Block.Filename)
+
+	// Meta-meta builds (project/project/), PomBuild, gitignored, and --exclude'd sub-roots must not be emitted.
+	assert.NotContains(t, got, "com.metameta:meta-meta-dep")
 	assert.NotContains(t, got, "com.pom:pom-only-dep")
 	assert.NotContains(t, got, "com.ignored:ignored-dep")
 	assert.NotContains(t, got, "com.excluded:excluded-dep")
@@ -622,4 +643,93 @@ func Test_filterIgnoredPackages_DropsMatchingPackagesRegardlessOfVersion(t *test
 	require.Len(t, filtered, 2)
 	assert.Equal(t, "express", filtered[0].Name)
 	assert.Equal(t, models.EcosystemGo, filtered[1].Ecosystem)
+}
+
+//nolint:paralleltest // uses t.Setenv
+func Test_DoScan_SbtPluginExclusions(t *testing.T) {
+	t.Setenv("DD_API_KEY", "")
+	t.Setenv("DD_APP_KEY", "")
+	t.Setenv("DD_JWT_TOKEN", "")
+	t.Setenv("DATADOG_API_KEY", "")
+	t.Setenv("DATADOG_APP_KEY", "")
+	t.Setenv("DATADOG_JWT_TOKEN", "")
+
+	tests := []struct {
+		name         string
+		gitignore    string
+		excludePaths []string
+		wantPresent  []string
+		wantAbsent   []string
+	}{
+		{
+			name:        "gitignore excludes project/plugins.sbt while keeping other project sbt files",
+			gitignore:   "project/plugins.sbt\n",
+			wantPresent: []string{"org.slf4j:slf4j-api", "com.meta:extra-helper"},
+			wantAbsent:  []string{"com.eed3si9n:sbt-assembly_2.12_1.0"},
+		},
+		{
+			name:        "gitignore excludes project directory",
+			gitignore:   "project/\n",
+			wantPresent: []string{"org.slf4j:slf4j-api"},
+			wantAbsent:  []string{"com.eed3si9n:sbt-assembly_2.12_1.0", "com.meta:extra-helper"},
+		},
+		{
+			name:         "CLI exclude excludes project/plugins.sbt",
+			excludePaths: []string{"project/plugins.sbt"},
+			wantPresent:  []string{"org.slf4j:slf4j-api", "com.meta:extra-helper"},
+			wantAbsent:   []string{"com.eed3si9n:sbt-assembly_2.12_1.0"},
+		},
+		{
+			name:         "CLI exclude excludes project glob",
+			excludePaths: []string{"project/**"},
+			wantPresent:  []string{"org.slf4j:slf4j-api"},
+			wantAbsent:   []string{"com.eed3si9n:sbt-assembly_2.12_1.0", "com.meta:extra-helper"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			_, err := git.PlainInit(tempDir, false)
+			require.NoError(t, err)
+
+			writeFile := func(rel, content string) {
+				t.Helper()
+				full := filepath.Join(tempDir, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+			}
+
+			if tt.gitignore != "" {
+				writeFile(".gitignore", tt.gitignore)
+			}
+			writeFile("project/build.properties", "sbt.version=1.10.7\n")
+			writeFile("project/plugins.sbt", `addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.0")`+"\n")
+			writeFile("project/extra.sbt", `libraryDependencies += "com.meta" % "extra-helper" % "1.0.0"`+"\n")
+			writeFile("build.sbt", `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+`)
+
+			results, err := DoScan(ScannerActions{
+				DirectoryPaths: []string{tempDir},
+				Recursive:      true,
+				ExcludePaths:   tt.excludePaths,
+			}, &reporter.VoidReporter{})
+			require.NoError(t, err)
+			require.Len(t, results.Results, 1)
+
+			got := make(map[string]struct{}, len(results.Results[0].Packages))
+			for _, pkg := range results.Results[0].Packages {
+				got[pkg.Package.Name] = struct{}{}
+			}
+			for _, name := range tt.wantPresent {
+				assert.Contains(t, got, name)
+			}
+			for _, name := range tt.wantAbsent {
+				assert.NotContains(t, got, name)
+			}
+		})
+	}
 }

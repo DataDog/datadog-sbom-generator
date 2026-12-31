@@ -92,6 +92,8 @@ func TestParseBuildRoot(t *testing.T) {
 `)
 		pluginsSbt := writeFile("project/plugins.sbt", `addSbtPlugin("org.scalameta" % "sbt-scalafmt" % "2.5.2")
 `)
+		metaPluginsSbt := writeFile("project/project/plugins.sbt", `addSbtPlugin("com.example" % "meta" % "1.0.0")
+`)
 		metaScala := writeFile("project/project/Meta.scala", `object Meta { val x = "skip" }
 `)
 
@@ -100,6 +102,7 @@ func TestParseBuildRoot(t *testing.T) {
 			TriggerFile:       buildSbt,
 			SbtFiles:          []string{buildSbt, extraSbt, pluginsSbt},
 			ProjectScalaFiles: []string{depsScala, metaScala},
+			ProjectSbtFiles:   []string{pluginsSbt, metaPluginsSbt},
 		}
 
 		parsed, err := scala.ParseBuildRoot(root)
@@ -112,6 +115,11 @@ func TestParseBuildRoot(t *testing.T) {
 		assert.False(t, parsed.ProjectFiles[0].IsSbt)
 		assert.NotNil(t, parsed.ProjectFiles[0].RootNode())
 
+		require.Len(t, parsed.ProjectSbtFiles, 1)
+		assert.Equal(t, pluginsSbt, parsed.ProjectSbtFiles[0].Path)
+		assert.True(t, parsed.ProjectSbtFiles[0].IsSbt)
+		assert.NotNil(t, parsed.ProjectSbtFiles[0].RootNode())
+
 		require.Len(t, parsed.SbtFiles, 2)
 		assert.Equal(t, buildSbt, parsed.SbtFiles[0].Path)
 		assert.Equal(t, extraSbt, parsed.SbtFiles[1].Path)
@@ -122,6 +130,7 @@ func TestParseBuildRoot(t *testing.T) {
 		parsed.Close()
 		parsed.Close()
 		assert.Nil(t, parsed.ProjectFiles[0].RootNode())
+		assert.Nil(t, parsed.ProjectSbtFiles[0].RootNode())
 
 		var nilBuild *scala.ParsedBuild
 		nilBuild.Close()

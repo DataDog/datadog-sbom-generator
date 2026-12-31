@@ -118,7 +118,7 @@ func TestBuildRootDiscovery(t *testing.T) {
 		assert.Empty(t, roots)
 	})
 
-	t.Run("collects root *.sbt and project/*.scala while skipping project/project and plugins.sbt", func(t *testing.T) {
+	t.Run("collects root *.sbt, project/*.scala, and project/*.sbt while skipping project/project", func(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
@@ -137,6 +137,7 @@ func TestBuildRootDiscovery(t *testing.T) {
 		})
 		// Directories ending in .sbt must not be treated as files.
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "ignored.sbt"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "project", "ignored.sbt"), 0755))
 
 		roots := discoverBuildRootsForTest(t, dir)
 		require.Len(t, roots, 1)
@@ -151,6 +152,10 @@ func TestBuildRootDiscovery(t *testing.T) {
 			filepath.Join(dir, filepath.FromSlash("project/Build.scala")),
 			filepath.Join(dir, filepath.FromSlash("project/Dependencies.scala")),
 		}, root.ProjectScalaFiles)
+		assert.Equal(t, []string{
+			filepath.Join(dir, filepath.FromSlash("project/build.sbt")),
+			filepath.Join(dir, filepath.FromSlash("project/plugins.sbt")),
+		}, root.ProjectSbtFiles)
 		assert.Equal(t, "1.10.7", root.BuildProperties.SbtVersion)
 		assert.False(t, root.BuildProperties.IsSbt2())
 	})

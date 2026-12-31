@@ -23,11 +23,19 @@ var (
 // IsPomBuild reports whether rootDir uses sbt-pom-reader / PomBuild to delegate
 // dependency resolution to pom.xml (e.g., hybrid Maven+sbt repos such as Apache Spark).
 func IsPomBuild(rootDir string) bool {
+	return isPomBuild(rootDir, nil)
+}
+
+func isPomBuild(rootDir string, isPathExcluded func(path string) bool) bool {
+	excluded := func(path string) bool {
+		return isPathExcluded != nil && isPathExcluded(path)
+	}
+
 	cleanRoot := filepath.Clean(rootDir)
 	projectDir := filepath.Join(cleanRoot, projectDirName)
 
 	for _, path := range collectFilesBySuffix(cleanRoot, ".sbt") {
-		if fileHasPomBuild(path, false) {
+		if !excluded(path) && fileHasPomBuild(path, false) {
 			return true
 		}
 	}
@@ -35,7 +43,7 @@ func IsPomBuild(rootDir string) bool {
 	metaFiles := collectFilesBySuffix(projectDir, ".scala")
 	metaFiles = append(metaFiles, collectFilesBySuffix(projectDir, ".sbt")...)
 	for _, path := range metaFiles {
-		if fileHasPomBuild(path, true) {
+		if !excluded(path) && fileHasPomBuild(path, true) {
 			return true
 		}
 	}

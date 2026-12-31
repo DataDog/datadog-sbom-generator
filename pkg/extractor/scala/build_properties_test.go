@@ -166,3 +166,83 @@ func TestReadBuildProperties(t *testing.T) {
 	_, err = scala.ReadBuildProperties(filepath.Join(dir, "missing.properties"))
 	require.Error(t, err)
 }
+
+func TestBuildProperties_PluginCrossSuffix(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		props      scala.BuildProperties
+		wantSuffix string
+		wantScala  string
+		wantKnown  bool
+	}{
+		{
+			name:       "sbt 1.x",
+			props:      scala.ParseBuildProperties([]byte("sbt.version=1.10.7\n")),
+			wantSuffix: "_2.12_1.0",
+			wantScala:  "2.12",
+			wantKnown:  true,
+		},
+		{
+			name:       "sbt 0.13.x",
+			props:      scala.ParseBuildProperties([]byte("sbt.version=0.13.18\n")),
+			wantSuffix: "_2.10_0.13",
+			wantScala:  "2.10",
+			wantKnown:  true,
+		},
+		{
+			name:       "sbt 0.13 prerelease",
+			props:      scala.ParseBuildProperties([]byte("sbt.version=0.13-M1\n")),
+			wantSuffix: "_2.10_0.13",
+			wantScala:  "2.10",
+			wantKnown:  true,
+		},
+		{
+			name:       "sbt 2.x milestone",
+			props:      scala.ParseBuildProperties([]byte("sbt.version=2.0.0-M3\n")),
+			wantSuffix: "_sbt2_3",
+			wantScala:  "3",
+			wantKnown:  true,
+		},
+		{
+			name:       "sbt 2.x stable",
+			props:      scala.ParseBuildProperties([]byte("sbt.version=2.1.0\n")),
+			wantSuffix: "_sbt2_3",
+			wantScala:  "3",
+			wantKnown:  true,
+		},
+		{
+			name:       "missing build.properties falls back to sbt 1.x",
+			props:      scala.BuildProperties{},
+			wantSuffix: "_2.12_1.0",
+			wantScala:  "2.12",
+			wantKnown:  false,
+		},
+		{
+			name:       "unrecognized older sbt 0.12 falls back to sbt 1.x",
+			props:      scala.ParseBuildProperties([]byte("sbt.version=0.12.4\n")),
+			wantSuffix: "_2.12_1.0",
+			wantScala:  "2.12",
+			wantKnown:  false,
+		},
+		{
+			name:       "unrecognized non-numeric sbt.version falls back to sbt 1.x",
+			props:      scala.ParseBuildProperties([]byte("sbt.version=snapshot\n")),
+			wantSuffix: "_2.12_1.0",
+			wantScala:  "2.12",
+			wantKnown:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			suffix, metaScala, known := tt.props.PluginCrossSuffix()
+			assert.Equal(t, tt.wantSuffix, suffix)
+			assert.Equal(t, tt.wantScala, metaScala)
+			assert.Equal(t, tt.wantKnown, known)
+		})
+	}
+}

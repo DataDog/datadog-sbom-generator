@@ -31,6 +31,7 @@ type Evaluator struct {
 	scalaVersion          string
 	thisBuildScalaVersion string
 	globalScalaVersion    string
+	scalaBinaryVersion    string
 }
 
 type evalState struct {
@@ -59,6 +60,19 @@ func (e *Evaluator) WithScopedScalaVersions(project, thisBuild, global string) *
 		scalaVersion:          project,
 		thisBuildScalaVersion: thisBuild,
 		globalScalaVersion:    global,
+	}
+}
+
+// WithScalaBinaryVersion returns a copy of e that resolves scalaBinaryVersion.value
+// without setting a full scalaVersion.value.
+func (e *Evaluator) WithScalaBinaryVersion(binaryVersion string) *Evaluator {
+	if e == nil {
+		return nil
+	}
+
+	return &Evaluator{
+		symbols:            e.symbols,
+		scalaBinaryVersion: binaryVersion,
 	}
 }
 
@@ -233,14 +247,22 @@ func (e *Evaluator) evalScalaVersionKey(node *treesitter.Node, src []byte) (stri
 	default:
 		return "", false
 	}
-	if version == "" {
-		return "", false
-	}
 	switch key {
 	case "scalaVersion":
+		if version == "" {
+			return "", false
+		}
+
 		return version, true
 	case "scalaBinaryVersion":
-		return scalaBinaryVersion(version), true
+		if version != "" {
+			return scalaBinaryVersion(version), true
+		}
+		if e.scalaBinaryVersion != "" {
+			return e.scalaBinaryVersion, true
+		}
+
+		return "", false
 	default:
 		return "", false
 	}

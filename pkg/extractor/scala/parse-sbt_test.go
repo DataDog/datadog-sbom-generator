@@ -112,6 +112,80 @@ libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
 		_, hasScala3 := findPkg(pkgs, "org.scala-lang:scala3-library_3", false)
 		assert.False(t, hasScala3)
 	})
+
+	t.Run("IsPathExcluded excludes auxiliary project sbt files", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "project"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "project", "build.properties"), []byte("sbt.version=1.10.7\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "project", "plugins.sbt"), []byte(`addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.0")`+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "project", "extra.sbt"), []byte(`libraryDependencies += "com.meta" % "meta-helper" % "1.0.0"`+"\n"), 0o600))
+		buildPath := filepath.Join(dir, "build.sbt")
+		require.NoError(t, os.WriteFile(buildPath, []byte(`
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+`), 0o600))
+
+		f, err := extractor.OpenLocalDepFile(buildPath)
+		require.NoError(t, err)
+		defer f.Close()
+
+		ctx := testutil.GetTestContext()
+		ctx.RootDir = dir
+		ctx.IsPathExcluded = func(path string) bool {
+			return filepath.Base(path) == "plugins.sbt"
+		}
+		pkgs, err := scala.SbtExtractor{}.Extract(f, ctx)
+		require.NoError(t, err)
+		_, hasPlugin := findPkg(pkgs, "com.eed3si9n:sbt-assembly_2.12_1.0", false)
+		assert.False(t, hasPlugin)
+		_, hasHelper := findPkg(pkgs, "com.meta:meta-helper", false)
+		assert.True(t, hasHelper)
+		_, hasSlf4j := findPkg(pkgs, "org.slf4j:slf4j-api", false)
+		assert.True(t, hasSlf4j)
+	})
+
+	t.Run("excluded project/plugins.sbt with sbt-pom-reader does not suppress included build.sbt", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "project"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "project", "plugins.sbt"), []byte(`addSbtPlugin("com.typesafe.sbt" % "sbt-pom-reader" % "2.4.0")`+"\n"), 0o600))
+		buildPath := filepath.Join(dir, "build.sbt")
+		require.NoError(t, os.WriteFile(buildPath, []byte(`
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
+`), 0o600))
+
+		f, err := extractor.OpenLocalDepFile(buildPath)
+		require.NoError(t, err)
+		defer f.Close()
+
+		// Without exclusion, PomBuild still suppresses build.sbt.
+		ctxIncluded := testutil.GetTestContext()
+		ctxIncluded.RootDir = dir
+		pkgsIncluded, err := scala.SbtExtractor{}.Extract(f, ctxIncluded)
+		require.NoError(t, err)
+		assert.Empty(t, pkgsIncluded)
+		_, artifactErr := scala.SbtExtractor{}.GetArtifact(f, ctxIncluded)
+		require.ErrorIs(t, artifactErr, extractor.ErrSkipArtifact)
+
+		// When project/plugins.sbt is excluded, build.sbt is scanned normally.
+		ctxExcluded := testutil.GetTestContext()
+		ctxExcluded.RootDir = dir
+		ctxExcluded.IsPathExcluded = func(path string) bool {
+			return filepath.Base(path) == "plugins.sbt"
+		}
+		pkgsExcluded, err := scala.SbtExtractor{}.Extract(f, ctxExcluded)
+		require.NoError(t, err)
+		require.Len(t, pkgsExcluded, 1)
+		assert.Equal(t, "org.slf4j:slf4j-api", pkgsExcluded[0].Name)
+		_, artifactErr = scala.SbtExtractor{}.GetArtifact(f, ctxExcluded)
+		require.NoError(t, artifactErr)
+	})
 }
 
 func TestSbtExtractor_GetArtifact(t *testing.T) {
@@ -425,6 +499,45 @@ func TestParseSbt_Snapshots(t *testing.T) {
 				p, found := findPkg(pkgs, "org.slf4j:slf4j-api", false)
 				require.True(t, found)
 				assert.Equal(t, "2.0.16", p.Version)
+			},
+		},
+		{
+			name:    "build plugins and compiler plugins reported in build dev group",
+			fixture: "../fixtures/sbt/plugins/build.sbt",
+			verify: func(t *testing.T, pkgs []extractor.PackageDetails) {
+				t.Helper()
+				for _, p := range pkgs {
+					assert.Equal(t, models.LocationRoleManifest, p.LocationRole, "pkg %s", p.Name)
+				}
+
+				for _, name := range []string{
+					"com.eed3si9n:sbt-assembly_2.12_1.0",
+					"com.github.sbt:sbt-ci-release_2.12_1.0",
+					"com.github.sbt:sbt-native-packager_2.12_1.0",
+					"org.slf4j:slf4j-api",
+					"org.typelevel:kind-projector_2.13.14",
+					"com.olegpy:better-monadic-for_2.13",
+				} {
+					p, found := findPkg(pkgs, name, false)
+					require.True(t, found, "missing %s", name)
+					assert.Equal(t, []string{string(models.DepGroupBuild)}, p.DepGroups, "pkg %s", name)
+					assert.True(t, models.EcosystemMaven.IsDevGroup(p.DepGroups), "pkg %s", name)
+					assert.True(t, p.IsDirect, "pkg %s", name)
+					assert.True(t, p.RequiresTransitiveEnrichment, "pkg %s", name)
+				}
+
+				assembly, ok := findPkg(pkgs, "com.eed3si9n:sbt-assembly_2.12_1.0", false)
+				require.True(t, ok)
+				assert.Equal(t, []string{"commons-logging:commons-logging"}, assembly.Exclusions)
+
+				// Regular project dependency stays non-dev.
+				cats, ok := findPkg(pkgs, "org.typelevel:cats-core_2.13", false)
+				require.True(t, ok)
+				assert.Empty(t, cats.DepGroups)
+
+				// Meta-meta build (project/project/plugins.sbt) must be excluded.
+				_, hasMetaMeta := findPkg(pkgs, "com.example:meta-meta-plugin_2.12_1.0", false)
+				assert.False(t, hasMetaMeta)
 			},
 		},
 	}

@@ -611,3 +611,185 @@ func TestParseArtifactID(t *testing.T) {
 		})
 	}
 }
+
+func TestGetBuildFileTrees_SbtMetaBuildOccurrenceSkipped(t *testing.T) {
+	t.Parallel()
+
+	// Meta-build occurrences appear before their enclosing root occurrences to
+	// verify filtering does not depend on component ordering.
+	sbom := makeSBOM([]cyclonedx.Component{
+		componentWithOccurrences("com.meta:root-meta", "1.0.0",
+			makeLocation("project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.meta:nested-meta", "1.0.0",
+			makeLocation("services/api/project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.meta:win-meta", "1.0.0",
+			makeLocation(`win\project\build.sbt`, "manifest"),
+		),
+		componentWithOccurrences("com.meta:scala-only-meta", "1.0.0",
+			makeLocation("scala-only/project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("org.typelevel:cats-core_2.13", "2.12.0",
+			makeLocation("build.sbt", "manifest"),
+		),
+		componentWithOccurrences("io.circe:circe-core_3", "0.14.9",
+			makeLocation("services/api/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.win:root-lib", "1.0.0",
+			makeLocation(`win\build.sbt`, "manifest"),
+		),
+		componentWithOccurrences("com.scalaonly:core", "1.0.0",
+			makeLocation("scala-only/project/Dependencies.scala", "manifest"),
+		),
+		componentWithOccurrences("org.slf4j:slf4j-api", "2.0.16",
+			makeLocation("my-project/build.sbt", "manifest"),
+		),
+		// Standalone sbt root in a directory named "project" (no enclosing services/build.sbt),
+		// with its own meta-build in services/project/project/build.sbt.
+		componentWithOccurrences("com.standalone:meta", "1.0.0",
+			makeLocation("services/project/project/build.sbt", "manifest"),
+		),
+		componentWithOccurrences("com.standalone:app", "1.0.0",
+			makeLocation("services/project/build.sbt", "manifest"),
+		),
+	})
+
+	filtered := GetBuildFileTrees(sbom, FileTypeBuildSbt)
+	wantFiltered := []string{
+		"build.sbt",
+		"services/api/build.sbt",
+		"my-project/build.sbt",
+		"services/project/build.sbt",
+	}
+	for _, want := range wantFiltered {
+		bf := BuildFile{FileType: FileTypeBuildSbt, FilePath: want}
+		if _, ok := filtered[bf]; !ok {
+			t.Errorf("expected %+v in filtered result: %v", bf, filtered)
+		}
+	}
+	for bf := range filtered {
+		switch bf.FilePath {
+		case "project/build.sbt", "services/api/project/build.sbt", `win\project\build.sbt`,
+			"scala-only/project/build.sbt", "services/project/project/build.sbt":
+			t.Errorf("unexpected sbt meta-build file in filtered result: %+v", bf)
+		}
+	}
+
+	unfiltered := GetBuildFileTrees(sbom)
+	for bf := range unfiltered {
+		switch bf.FilePath {
+		case "project/build.sbt", "services/api/project/build.sbt", `win\project\build.sbt`,
+			"scala-only/project/build.sbt", "services/project/project/build.sbt":
+			t.Errorf("unexpected sbt meta-build file in unfiltered result: %+v", bf)
+		}
+	}
+
+	// A standalone project/build.sbt with manifest occurrence only (no ComponentTypeFile,
+	// no enclosing sbt root) must be preserved.
+	standaloneOccSBOM := makeSBOM([]cyclonedx.Component{
+		componentWithOccurrences("org.typelevel:cats-core_2.13", "2.12.0",
+			makeLocation("project/build.sbt", "manifest"),
+		),
+	})
+	standaloneOcc := GetBuildFileTrees(standaloneOccSBOM, FileTypeBuildSbt)
+	if len(standaloneOcc) != 1 {
+		t.Fatalf("expected 1 standalone project/build.sbt entry, got %d: %v", len(standaloneOcc), standaloneOcc)
+	}
+	if _, ok := standaloneOcc[BuildFile{FileType: FileTypeBuildSbt, FilePath: "project/build.sbt"}]; !ok {
+		t.Errorf("expected standalone occurrence project/build.sbt in result: %v", standaloneOcc)
+	}
+
+	// An explicit file-type component is also preserved.
+	standaloneFileSBOM := makeSBOM([]cyclonedx.Component{
+		fileTypeComponent("project/build.sbt"),
+	})
+	standaloneFile := GetBuildFileTrees(standaloneFileSBOM, FileTypeBuildSbt)
+	if _, ok := standaloneFile[BuildFile{FileType: FileTypeBuildSbt, FilePath: "project/build.sbt"}]; !ok {
+		t.Errorf("expected standalone file-type component project/build.sbt in result: %v", standaloneFile)
+	}
+}
+
+func TestGenerateSBOM_GetBuildFileTrees_SbtCanonicalRootIdentity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("root build.sbt with no emitted dependencies still suppresses project/build.sbt", func(t *testing.T) {
+		t.Parallel()
+
+		tempDir := t.TempDir()
+		writeFile := func(rel, content string) {
+			t.Helper()
+			full := filepath.Join(tempDir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", full, err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+				t.Fatalf("write %s: %v", full, err)
+			}
+		}
+
+		// Enclosing build.sbt suppresses autoScalaLibrary and emits zero dependencies itself;
+		// the only dependency in the root comes from meta-build project/build.sbt.
+		writeFile("build.sbt", "scalaVersion := \"2.13.14\"\nautoScalaLibrary := false\n")
+		writeFile("project/build.properties", "sbt.version=1.10.7\n")
+		writeFile("project/build.sbt", "libraryDependencies += \"com.meta\" % \"meta-only\" % \"1.0.0\"\n")
+
+		// Props-only root with no build.sbt and a dependency only in project/build.sbt.
+		writeFile("props-only/project/build.properties", "sbt.version=1.10.7\n")
+		writeFile("props-only/project/build.sbt", "libraryDependencies += \"com.propsmeta\" % \"props-meta\" % \"1.0.0\"\n")
+
+		for _, extractArtifacts := range []bool{false, true} {
+			opts := DefaultOptions()
+			opts.ExtractArtifactIds = extractArtifacts
+
+			sbom, err := GenerateSBOM([]string{tempDir}, opts)
+			if err != nil {
+				t.Fatalf("GenerateSBOM (ExtractArtifactIds=%v) failed: %v", extractArtifacts, err)
+			}
+
+			filtered := GetBuildFileTrees(sbom, FileTypeBuildSbt)
+			if len(filtered) != 1 {
+				t.Fatalf("ExtractArtifactIds=%v: expected only canonical build.sbt, got %d: %v", extractArtifacts, len(filtered), filtered)
+			}
+			if _, ok := filtered[BuildFile{FileType: FileTypeBuildSbt, FilePath: "build.sbt"}]; !ok {
+				t.Errorf("ExtractArtifactIds=%v: expected build.sbt in filtered result: %v", extractArtifacts, filtered)
+			}
+
+			unfiltered := GetBuildFileTrees(sbom)
+			for bf := range unfiltered {
+				switch bf.FilePath {
+				case "project/build.sbt", "project/build.properties", "props-only/project/build.sbt", "props-only/project/build.properties":
+					t.Errorf("ExtractArtifactIds=%v: unexpected meta-build or properties entry: %+v", extractArtifacts, bf)
+				}
+			}
+		}
+	})
+
+	t.Run("standalone project/build.sbt without enclosing root is preserved", func(t *testing.T) {
+		t.Parallel()
+
+		tempDir := t.TempDir()
+		standalone := filepath.Join(tempDir, "project", "build.sbt")
+		if err := os.MkdirAll(filepath.Dir(standalone), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(standalone, []byte("scalaVersion := \"2.13.14\"\nlibraryDependencies += \"org.slf4j\" % \"slf4j-api\" % \"2.0.16\"\n"), 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+
+		opts := DefaultOptions()
+		opts.ExtractArtifactIds = false
+		sbom, err := GenerateSBOM([]string{tempDir}, opts)
+		if err != nil {
+			t.Fatalf("GenerateSBOM failed: %v", err)
+		}
+
+		filtered := GetBuildFileTrees(sbom, FileTypeBuildSbt)
+		if len(filtered) != 1 {
+			t.Fatalf("expected 1 standalone project/build.sbt, got %d: %v", len(filtered), filtered)
+		}
+		if _, ok := filtered[BuildFile{FileType: FileTypeBuildSbt, FilePath: "project/build.sbt"}]; !ok {
+			t.Errorf("expected standalone project/build.sbt in result: %v", filtered)
+		}
+	})
+}

@@ -3,7 +3,9 @@ package sbomgen
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/CycloneDX/cyclonedx-go"
@@ -55,6 +57,50 @@ func fileTypeFromBasename(basename string) FileType {
 	}
 
 	return FileType(basename)
+}
+
+func isSbtProjectDir(dir string) bool {
+	return dir == "project" || strings.HasSuffix(dir, "/project")
+}
+
+// sbtMetaBuildParentDir returns the enclosing directory if filePath is a
+// candidate sbt meta-build build.sbt inside a project/ directory (e.g.
+// "project/build.sbt" -> ".", "app/project/build.sbt" -> "app").
+func sbtMetaBuildParentDir(filePath string) (string, bool) {
+	slashed := path.Clean(strings.ReplaceAll(filePath, "\\", "/"))
+	if path.Base(slashed) != string(FileTypeBuildSbt) {
+		return "", false
+	}
+	dir := path.Dir(slashed)
+	if !isSbtProjectDir(dir) {
+		return "", false
+	}
+
+	return path.Dir(dir), true
+}
+
+// recordSbtRootDir records the sbt build root directory implied by filePath,
+// if any (a *.sbt file in its own directory, or a project/*.scala /
+// project/build.properties file belonging to the enclosing directory).
+func recordSbtRootDir(filePath string, roots map[string]struct{}) {
+	slashed := path.Clean(strings.ReplaceAll(filePath, "\\", "/"))
+	base := path.Base(slashed)
+	dir := path.Dir(slashed)
+
+	switch {
+	case strings.HasSuffix(base, ".sbt"):
+		roots[dir] = struct{}{}
+	case isSbtProjectDir(dir) && (strings.HasSuffix(base, ".scala") || base == "build.properties"):
+		roots[path.Dir(dir)] = struct{}{}
+	}
+}
+
+func slashPathDepth(p string) int {
+	if p == "." || p == "/" {
+		return 0
+	}
+
+	return strings.Count(p, "/") + 1
 }
 
 // addBuildFile adds a build file identified by filePath to the grouped map if it
@@ -128,6 +174,13 @@ func GetBuildFileTrees(sbom []byte, filters ...FileType) map[BuildFile]BuildFile
 	// dependency targets in the second pass below.
 	fileComponentPaths := make(map[string]struct{})
 
+	type sbtMetaCandidate struct {
+		filePath  string
+		parentDir string
+	}
+	sbtRootDirs := make(map[string]struct{})
+	var sbtMetaCandidates []sbtMetaCandidate
+
 	for _, comp := range *bom.Components {
 		// File-type components (produced by ExtractArtifactIds) represent
 		// build/manifest files directly. Their BOMRef is the filename relative to
@@ -136,6 +189,23 @@ func GetBuildFileTrees(sbom []byte, filters ...FileType) map[BuildFile]BuildFile
 		if comp.Type == cyclonedx.ComponentTypeFile && comp.BOMRef != "" {
 			fileComponentPaths[comp.BOMRef] = struct{}{}
 			addBuildFile(comp.BOMRef, filterSet, seen, grouped)
+			recordSbtRootDir(comp.BOMRef, sbtRootDirs)
+		}
+
+		// Record explicit canonical sbt build roots emitted on components whose
+		// dependency occurrence comes from an auxiliary/meta-build file (e.g.
+		// project/build.sbt when the enclosing build.sbt emits no dependencies).
+		if comp.Properties != nil {
+			for _, prop := range *comp.Properties {
+				if prop.Name != sbtBuildRootProperty || prop.Value == "" {
+					continue
+				}
+				recordSbtRootDir(prop.Value, sbtRootDirs)
+				slashed := path.Clean(strings.ReplaceAll(prop.Value, "\\", "/"))
+				if path.Base(slashed) == string(FileTypeBuildSbt) {
+					addBuildFile(prop.Value, filterSet, seen, grouped)
+				}
+			}
 		}
 
 		if comp.Evidence == nil || comp.Evidence.Occurrences == nil {
@@ -150,9 +220,31 @@ func GetBuildFileTrees(sbom []byte, filters ...FileType) map[BuildFile]BuildFile
 			if loc.Block.Role != "manifest" || loc.Block.FileName == "" {
 				continue
 			}
+			if parentDir, isMetaCandidate := sbtMetaBuildParentDir(loc.Block.FileName); isMetaCandidate {
+				sbtMetaCandidates = append(sbtMetaCandidates, sbtMetaCandidate{
+					filePath:  loc.Block.FileName,
+					parentDir: parentDir,
+				})
 
+				continue
+			}
+
+			recordSbtRootDir(loc.Block.FileName, sbtRootDirs)
 			addBuildFile(loc.Block.FileName, filterSet, seen, grouped)
 		}
+	}
+
+	// Keep candidate project/build.sbt occurrences only when no enclosing sbt
+	// build root exists (preserving standalone roots in directories named "project").
+	sort.Slice(sbtMetaCandidates, func(i, j int) bool {
+		return slashPathDepth(sbtMetaCandidates[i].parentDir) < slashPathDepth(sbtMetaCandidates[j].parentDir)
+	})
+	for _, cand := range sbtMetaCandidates {
+		if _, hasEnclosingRoot := sbtRootDirs[cand.parentDir]; hasEnclosingRoot {
+			continue
+		}
+		recordSbtRootDir(cand.filePath, sbtRootDirs)
+		addBuildFile(cand.filePath, filterSet, seen, grouped)
 	}
 
 	// Build the ProcessorContext from the SBOM dependencies section.
@@ -218,6 +310,11 @@ const mavenParentPomProperty = "datadog:maven-parent-pom"
 // internal/output/sbom/models.go; kept here to avoid an internal→pkg import
 // cycle.
 const mavenPackageProperty = "datadog:maven-package"
+
+// sbtBuildRootProperty is set on sbt library components whose dependency
+// declaration lives in an auxiliary or meta-build file (such as project/build.sbt),
+// carrying the repo-relative path of the canonical sbt build root.
+const sbtBuildRootProperty = "datadog:sbt-build-root"
 
 // parseArtifactID extracts an ecosystem-specific artifact identifier from a
 // purl string. For purls with a namespace (e.g. Maven, npm) it returns

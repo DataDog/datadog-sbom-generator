@@ -133,6 +133,8 @@ func buildProperties(metadatas models.PackageMetadata) []cyclonedx.Property {
 		metadataKey := string(metadataType)
 		if strings.HasPrefix(metadataKey, string(models.TargetFrameworkMetadata)) {
 			properties = append(properties, buildDatadogProperty(string(models.TargetFrameworkMetadata), value))
+		} else if strings.HasPrefix(metadataKey, string(models.SbtBuildRootMetadata)+":") {
+			properties = append(properties, buildDatadogProperty(string(models.SbtBuildRootMetadata), value))
 		} else if metadataType == models.ExclusionMetadata {
 			props := strings.Split(value, ",")
 			for _, prop := range props {

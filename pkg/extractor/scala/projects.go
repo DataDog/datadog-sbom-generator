@@ -903,6 +903,13 @@ func (p *ProjectIndex) applySettingWithState(
 
 			return
 		}
+		if hasPathSuffix(fn, ref.File.Source, "addCompilerPlugin") {
+			if defaultBucket != nil {
+				*defaultBucket = append(*defaultBucket, ref)
+			}
+
+			return
+		}
 	}
 	if node.Kind() != "infix_expression" {
 		return
