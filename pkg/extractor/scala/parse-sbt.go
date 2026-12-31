@@ -3,7 +3,6 @@ package scala
 import (
 	"fmt"
 	"path/filepath"
-	"slices"
 
 	"github.com/DataDog/datadog-sbom-generator/pkg/extractor"
 	"github.com/DataDog/datadog-sbom-generator/pkg/models"
@@ -37,11 +36,6 @@ func (e SbtExtractor) Extract(f extractor.DepFile, context extractor.ScanContext
 		return []extractor.PackageDetails{}, fmt.Errorf("could not extract from %s: %w", f.Path(), err)
 	}
 
-	if context.IsPathExcluded != nil {
-		root.SbtFiles = slices.DeleteFunc(root.SbtFiles, context.IsPathExcluded)
-		root.ProjectScalaFiles = slices.DeleteFunc(root.ProjectScalaFiles, context.IsPathExcluded)
-	}
-
 	build, err := ParseBuildRoot(root)
 	if err != nil {
 		return []extractor.PackageDetails{}, fmt.Errorf("could not extract from %s: %w", f.Path(), err)
@@ -61,7 +55,7 @@ func (e SbtExtractor) Extract(f extractor.DepFile, context extractor.ScanContext
 // occurrence is located directly in build.sbt.
 func (e SbtExtractor) GetArtifact(f extractor.DepFile, context extractor.ScanContext) (*models.ScannedArtifact, error) {
 	cleanPath := filepath.Clean(f.Path())
-	if filepath.Base(cleanPath) != models.SbtBuildFilePath.String() || !IsBuildRootTrigger(cleanPath, context.RootDir) {
+	if filepath.Base(cleanPath) != models.SbtBuildFilePath.String() || !isBuildRootTrigger(cleanPath, context.RootDir, context.IsPathExcluded) {
 		return nil, extractor.ErrSkipArtifact
 	}
 

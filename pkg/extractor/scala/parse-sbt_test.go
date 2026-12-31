@@ -170,6 +170,8 @@ libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
 		pkgsIncluded, err := scala.SbtExtractor{}.Extract(f, ctxIncluded)
 		require.NoError(t, err)
 		assert.Empty(t, pkgsIncluded)
+		_, artifactErr := scala.SbtExtractor{}.GetArtifact(f, ctxIncluded)
+		require.ErrorIs(t, artifactErr, extractor.ErrSkipArtifact)
 
 		// When project/plugins.sbt is excluded, build.sbt is scanned normally.
 		ctxExcluded := testutil.GetTestContext()
@@ -181,6 +183,8 @@ libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
 		require.NoError(t, err)
 		require.Len(t, pkgsExcluded, 1)
 		assert.Equal(t, "org.slf4j:slf4j-api", pkgsExcluded[0].Name)
+		_, artifactErr = scala.SbtExtractor{}.GetArtifact(f, ctxExcluded)
+		require.NoError(t, artifactErr)
 	})
 }
 
