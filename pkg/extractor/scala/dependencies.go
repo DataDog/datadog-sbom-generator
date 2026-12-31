@@ -150,6 +150,10 @@ func (d *depExtractor) extractAll() []extractor.PackageDetails {
 		}
 	}
 
+	for _, ref := range d.idx.UnresolvedSinkSettings() {
+		d.warnAt(ref.File, ref.Node, "skipping dependency setting with unresolvable scope")
+	}
+
 	return deduplicateAndBuildPackages(all)
 }
 
@@ -272,7 +276,7 @@ func buildImplicitScalaDep(scalaVersion string, svRef ExprRef, explicitDeps []ex
 	}
 	fullName := "org.scala-lang:" + artifact
 	for _, dep := range explicitDeps {
-		if dep.name == fullName {
+		if dep.name == fullName && dep.version == scalaVersion && dep.versionRange == "" && len(dep.depGroups) == 0 {
 			return extractedDep{}, false
 		}
 	}
@@ -311,8 +315,13 @@ func (d *depExtractor) processSetting(ref ExprRef, ctx targetEvalCtx, deps *conf
 		return
 	}
 
-	info, ok := d.idx.parseSettingKeyInfo(ref.File, ref.Scope, node.ChildByFieldName("left"))
+	lhs := node.ChildByFieldName("left")
+	info, ok := d.idx.parseSettingKeyInfo(ref.File, ref.Scope, lhs)
 	if !ok {
+		if d.idx.isDependencySinkLHS(ref.File, ref.Scope, lhs) {
+			d.warnAt(ref.File, ref.Node, "skipping dependency setting with unresolvable scope")
+		}
+
 		return
 	}
 

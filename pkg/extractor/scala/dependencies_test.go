@@ -156,9 +156,13 @@ lazy val javaMod = (project in file("java-mod")).settings(
   autoScalaLibrary := false,
   libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"
 )
-lazy val explicitScala = (project in file("explicit")).settings(
+lazy val explicitMatch = (project in file("explicit-match")).settings(
   scalaVersion := "2.13.15",
-  libraryDependencies += "org.scala-lang" % "scala-library" % "2.13.12"
+  libraryDependencies += "org.scala-lang" % "scala-library" % "2.13.15"
+)
+lazy val explicitMismatch = (project in file("explicit-mismatch")).settings(
+  scalaVersion := "2.13.16",
+  libraryDependencies += "org.scala-lang" % "scala-library" % "2.13.8"
 )
 `,
 		})
@@ -167,18 +171,18 @@ lazy val explicitScala = (project in file("explicit")).settings(
 		pkgs := scala.ExtractDependencies(build, rep)
 		assert.Empty(t, rep.warnings)
 
-		// s2 emits 2.13.14 implicit; explicitScala emits 2.13.12 explicit and suppresses its own implicit 2.13.15.
+		// s2 emits 2.13.14 implicit; explicitMatch emits a single 2.13.15 (implicit suppressed);
+		// explicitMismatch keeps both explicit 2.13.8 and implicit 2.13.16 (implicit NOT suppressed).
 		var scalaLibVersions []string
 		for _, p := range pkgs {
 			if p.Name == "org.scala-lang:scala-library" {
 				scalaLibVersions = append(scalaLibVersions, p.Version)
 			}
 		}
-		assert.Equal(t, []string{"2.13.12", "2.13.14"}, scalaLibVersions)
+		assert.Equal(t, []string{"2.13.14", "2.13.15", "2.13.16", "2.13.8"}, scalaLibVersions)
 
-		// javaMod suppressed 2.12.20 and explicitScala suppressed 2.13.15.
+		// javaMod suppressed 2.12.20.
 		assert.NotContains(t, scalaLibVersions, "2.12.20")
-		assert.NotContains(t, scalaLibVersions, "2.13.15")
 
 		// s3 emits scala3-library_3.
 		s3Pkg, ok := findPkg(pkgs, "org.scala-lang:scala3-library_3", false)
@@ -782,6 +786,49 @@ HiddenPostfix / libraryDependencies += "com.example" % "lhs-hidden-postfix" % "1
 		lhsHiddenPostfix, ok := findPkg(pkgs, "com.example:lhs-hidden-postfix", false)
 		require.True(t, ok)
 		assert.Equal(t, []string{"test"}, lhsHiddenPostfix.DepGroups)
+	})
+
+	t.Run("project-axis scoped dependency settings attribute to subproject and warn when unresolved", func(t *testing.T) {
+		t.Parallel()
+
+		build := parseTestBuild(t, nil, map[string]string{
+			"build.sbt": `
+ThisBuild / autoScalaLibrary := false
+ThisBuild / scalaVersion := "3.3.3"
+
+lazy val core = (project in file("core")).settings(
+  scalaVersion := "2.13.14"
+)
+
+core / libraryDependencies += "org.typelevel" %% "cats-core" % "2.10.0"
+LocalProject("core") / Test / libraryDependencies += "org.scalatest" %% "scalatest" % "3.2.19"
+unknownProj / libraryDependencies += "com.example" % "dropped" % "1.0.0"
+LocalProject("missing") / Test / dependencyOverrides += "com.example" % "missing-override" % "1.0.0"
+unknownProj / scalacOptions += "-deprecation"
+`,
+		})
+
+		rep := &recordingReporter{}
+		pkgs := scala.ExtractDependencies(build, rep)
+
+		// Both unresolvable dependency sinks warn; non-dependency unknownProj/scalacOptions is silent.
+		require.Len(t, rep.warnings, 2)
+		assert.Contains(t, rep.warnings[0], "unresolvable scope")
+		assert.Contains(t, rep.warnings[1], "unresolvable scope")
+
+		// Attributed to core, so %% resolves against core's 2.13.14 rather than ThisBuild 3.3.3.
+		cats, ok := findPkg(pkgs, "org.typelevel:cats-core_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, "2.10.0", cats.Version)
+		assert.Empty(t, cats.DepGroups)
+
+		scalatest, ok := findPkg(pkgs, "org.scalatest:scalatest_2.13", false)
+		require.True(t, ok)
+		assert.Equal(t, "3.2.19", scalatest.Version)
+		assert.Equal(t, []string{"test"}, scalatest.DepGroups)
+
+		_, ok = findPkg(pkgs, "com.example:dropped", false)
+		assert.False(t, ok)
 	})
 
 	t.Run("Ivy dynamic ranges route to VersionRange with empty Version", func(t *testing.T) {

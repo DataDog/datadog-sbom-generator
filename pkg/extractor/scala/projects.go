@@ -55,38 +55,49 @@ type versionScope struct {
 	pluginPlatforms []Platform
 }
 
+type scopeAxes struct {
+	buildScope   string // "", "ThisBuild", or "Global"
+	projectScope string // resolved Subproject.ID, or ""
+	configScope  string // e.g. "Test", "IntegrationTest", or custom config val name
+	configRef    ExprRef
+}
+
 type settingKeyInfo struct {
-	key         string
-	buildScope  string // "", "ThisBuild", or "Global"
-	configScope string // e.g. "Test", "IntegrationTest", or custom config val name
-	configRef   ExprRef
+	key          string
+	buildScope   string // "", "ThisBuild", or "Global"
+	projectScope string // resolved Subproject.ID, or ""
+	configScope  string // e.g. "Test", "IntegrationTest", or custom config val name
+	configRef    ExprRef
 }
 
 // ProjectIndex holds discovered sbt subprojects and scoped scalaVersion / crossScalaVersions / platform settings.
 type ProjectIndex struct {
-	eval              *Evaluator
-	isSbt2            bool
-	subprojects       []Subproject
-	byID              map[string]int
-	byValName         map[string]int
-	projScopes        map[string]*versionScope
-	projSettings      map[string][]ExprRef
-	rootScope         versionScope
-	thisBuild         versionScope
-	globalScope       versionScope
-	rootSettings      []ExprRef
-	thisBuildSettings []ExprRef
-	globalSettings    []ExprRef
+	eval                   *Evaluator
+	isSbt2                 bool
+	subprojects            []Subproject
+	byID                   map[string]int
+	byValName              map[string]int
+	projScopes             map[string]*versionScope
+	projSettings           map[string][]ExprRef
+	deferredProjSettings   map[string][]ExprRef
+	unresolvedSinkSettings []ExprRef
+	rootScope              versionScope
+	thisBuild              versionScope
+	globalScope            versionScope
+	rootSettings           []ExprRef
+	thisBuildSettings      []ExprRef
+	globalSettings         []ExprRef
 }
 
 // NewProjectIndex discovers subprojects and collects scoped settings across build files.
 func NewProjectIndex(build *ParsedBuild, eval *Evaluator) *ProjectIndex {
 	idx := &ProjectIndex{
-		eval:         eval,
-		byID:         make(map[string]int),
-		byValName:    make(map[string]int),
-		projScopes:   make(map[string]*versionScope),
-		projSettings: make(map[string][]ExprRef),
+		eval:                 eval,
+		byID:                 make(map[string]int),
+		byValName:            make(map[string]int),
+		projScopes:           make(map[string]*versionScope),
+		projSettings:         make(map[string][]ExprRef),
+		deferredProjSettings: make(map[string][]ExprRef),
 	}
 	if build == nil || eval == nil {
 		return idx
@@ -98,24 +109,44 @@ func NewProjectIndex(build *ParsedBuild, eval *Evaluator) *ProjectIndex {
 	}
 	for _, pf := range build.SbtFiles {
 		idx.discoverInBlock(pf, pf.RootNode(), "")
+	}
+	for _, sp := range idx.subprojects {
+		idx.projScopes[sp.ID] = &versionScope{}
+	}
+	for _, pf := range build.SbtFiles {
 		if root := pf.RootNode(); root != nil {
 			for i := range root.NamedChildCount() {
 				for _, setting := range idx.ExpandSettings(ExprRef{Node: root.NamedChild(i), File: pf, Scope: ""}) {
-					idx.applySetting(setting, &idx.rootScope, &idx.rootSettings)
+					idx.applySetting(setting, "", &idx.rootScope, &idx.rootSettings)
 				}
 			}
 		}
 	}
 	for _, sp := range idx.subprojects {
-		s := &versionScope{}
-		idx.projScopes[sp.ID] = s
+		s := idx.projScopes[sp.ID]
 		var projBucket []ExprRef
 		for _, entry := range sp.orderedSettings {
 			if entry.platform == "" {
-				idx.applySetting(entry.ref, s, &projBucket)
+				idx.applySetting(entry.ref, sp.ID, s, &projBucket)
 			} else {
-				idx.applySetting(entry.ref, nil, nil)
+				idx.applySetting(entry.ref, sp.ID, nil, nil)
 			}
+		}
+		idx.projSettings[sp.ID] = projBucket
+	}
+	// Apply project-axis scoped settings (e.g. `core / libraryDependencies += ...`) after each
+	// subproject's own `.settings(...)` so root-level overrides take effect in sbt order.
+	for i := range idx.subprojects {
+		sp := &idx.subprojects[i]
+		deferred := idx.deferredProjSettings[sp.ID]
+		if len(deferred) == 0 {
+			continue
+		}
+		s := idx.projScopes[sp.ID]
+		projBucket := idx.projSettings[sp.ID]
+		for _, setting := range deferred {
+			sp.orderedSettings = append(sp.orderedSettings, orderedProjectSetting{platform: "", ref: setting})
+			idx.applySetting(setting, sp.ID, s, &projBucket)
 		}
 		idx.projSettings[sp.ID] = projBucket
 	}
@@ -172,6 +203,15 @@ func (p *ProjectIndex) GlobalSettings() []ExprRef {
 	}
 
 	return append([]ExprRef(nil), p.globalSettings...)
+}
+
+// UnresolvedSinkSettings returns dependency sink settings whose scope axis could not be resolved.
+func (p *ProjectIndex) UnresolvedSinkSettings() []ExprRef {
+	if p == nil {
+		return nil
+	}
+
+	return append([]ExprRef(nil), p.unresolvedSinkSettings...)
 }
 
 // ProjectSettings returns expanded project-local (non-ThisBuild, non-Global) settings for project.
@@ -342,7 +382,7 @@ func (p *ProjectIndex) resolvePlatformTarget(sp *Subproject, plat Platform) ([]E
 		if entry.platform != "" && entry.platform != plat {
 			continue
 		}
-		p.applySettingWithState(entry.ref, platScope, &platBucket, false, 0, make(map[*Binding]bool), make(map[syntaxNodeKey]bool))
+		p.applySettingWithState(entry.ref, sp.ID, platScope, &platBucket, false, 0, make(map[*Binding]bool), make(map[syntaxNodeKey]bool))
 	}
 	chain := []*versionScope{platScope}
 	if sp.Dir == "." || p.isSbt2 {
@@ -816,12 +856,13 @@ func makeSyntaxNodeKey(file *ParsedFile, node *treesitter.Node) syntaxNodeKey {
 	}
 }
 
-func (p *ProjectIndex) applySetting(ref ExprRef, defaultTarget *versionScope, defaultBucket *[]ExprRef) {
-	p.applySettingWithState(ref, defaultTarget, defaultBucket, true, 0, make(map[*Binding]bool), make(map[syntaxNodeKey]bool))
+func (p *ProjectIndex) applySetting(ref ExprRef, targetProjID string, defaultTarget *versionScope, defaultBucket *[]ExprRef) {
+	p.applySettingWithState(ref, targetProjID, defaultTarget, defaultBucket, true, 0, make(map[*Binding]bool), make(map[syntaxNodeKey]bool))
 }
 
 func (p *ProjectIndex) applySettingWithState(
 	ref ExprRef,
+	targetProjID string,
 	defaultTarget *versionScope,
 	defaultBucket *[]ExprRef,
 	allowBuildScopeWrite bool,
@@ -847,7 +888,7 @@ func (p *ProjectIndex) applySettingWithState(
 			defer delete(visitingNodes, nodeKey)
 			for _, arg := range collectCallArgs(node.ChildByFieldName("arguments")) {
 				for _, item := range p.expandSettings(ExprRef{Node: arg, File: ref.File, Scope: ref.Scope}, depth+1, visiting) {
-					p.applySettingWithState(item, &p.thisBuild, &p.thisBuildSettings, allowBuildScopeWrite, depth+1, visiting, visitingNodes)
+					p.applySettingWithState(item, "", &p.thisBuild, &p.thisBuildSettings, allowBuildScopeWrite, depth+1, visiting, visitingNodes)
 				}
 			}
 
@@ -875,22 +916,35 @@ func (p *ProjectIndex) applySettingWithState(
 		return
 	}
 
-	info, ok := p.parseSettingKeyInfo(ref.File, ref.Scope, node.ChildByFieldName("left"))
+	lhs := node.ChildByFieldName("left")
+	info, ok := p.parseSettingKeyInfo(ref.File, ref.Scope, lhs)
 	if !ok {
+		if allowBuildScopeWrite && p.isDependencySinkLHS(ref.File, ref.Scope, lhs) {
+			p.unresolvedSinkSettings = append(p.unresolvedSinkSettings, ref)
+		}
+
 		return
 	}
 	target, bucket := defaultTarget, defaultBucket
-	switch info.buildScope {
-	case "ThisBuild":
+	switch {
+	case info.buildScope == "ThisBuild":
 		if !allowBuildScopeWrite {
 			return
 		}
 		target, bucket = &p.thisBuild, &p.thisBuildSettings
-	case "Global":
+	case info.buildScope == "Global":
 		if !allowBuildScopeWrite {
 			return
 		}
 		target, bucket = &p.globalScope, &p.globalSettings
+	case info.projectScope != "":
+		if info.projectScope != targetProjID {
+			if allowBuildScopeWrite {
+				p.deferredProjSettings[info.projectScope] = append(p.deferredProjSettings[info.projectScope], ref)
+			}
+
+			return
+		}
 	}
 	if bucket != nil {
 		*bucket = append(*bucket, ref)
@@ -1165,23 +1219,23 @@ func (p *ProjectIndex) parseSettingKeyInfoRec(pf *ParsedFile, scope string, node
 			if !ok {
 				return settingKeyInfo{}, false
 			}
-			buildSc, cfgSc, cfgRef, ok := p.parseScopeChain(pf, scope, left)
+			axes, ok := p.parseScopeChain(pf, scope, left)
 			if !ok {
 				return settingKeyInfo{}, false
 			}
 
-			return mergeKeyScope(inner, buildSc, cfgSc, cfgRef), true
+			return mergeKeyScope(inner, axes), true
 		case "in":
 			inner, ok := p.parseSettingKeyInfoRec(pf, scope, left, depth+1, visiting)
 			if !ok {
 				return settingKeyInfo{}, false
 			}
-			buildSc, cfgSc, cfgRef, ok := p.parseScopeChain(pf, scope, right)
+			axes, ok := p.parseScopeChain(pf, scope, right)
 			if !ok {
 				return settingKeyInfo{}, false
 			}
 
-			return mergeKeyScope(inner, buildSc, cfgSc, cfgRef), true
+			return mergeKeyScope(inner, axes), true
 		}
 	case "call_expression":
 		if p != nil && p.eval != nil {
@@ -1202,11 +1256,11 @@ func (p *ProjectIndex) parseSettingKeyInfoRec(pf *ParsedFile, scope string, node
 				return settingKeyInfo{}, false
 			}
 			for _, arg := range args {
-				buildSc, cfgSc, cfgRef, ok := p.parseScopeChain(pf, scope, arg)
+				axes, ok := p.parseScopeChain(pf, scope, arg)
 				if !ok {
 					return settingKeyInfo{}, false
 				}
-				inner = mergeKeyScope(inner, buildSc, cfgSc, cfgRef)
+				inner = mergeKeyScope(inner, axes)
 			}
 
 			return inner, true
@@ -1216,85 +1270,144 @@ func (p *ProjectIndex) parseSettingKeyInfoRec(pf *ParsedFile, scope string, node
 	return settingKeyInfo{}, false
 }
 
-func mergeKeyScope(info settingKeyInfo, buildScope string, configScope string, configRef ExprRef) settingKeyInfo {
-	if info.buildScope == "" && buildScope != "" {
-		info.buildScope = buildScope
+func mergeKeyScope(info settingKeyInfo, axes scopeAxes) settingKeyInfo {
+	if info.buildScope == "" && axes.buildScope != "" {
+		info.buildScope = axes.buildScope
 	}
-	if info.configScope == "" && configScope != "" {
-		info.configScope = configScope
-		info.configRef = configRef
+	if info.projectScope == "" && axes.projectScope != "" {
+		info.projectScope = axes.projectScope
+	}
+	if info.configScope == "" && axes.configScope != "" {
+		info.configScope = axes.configScope
+		info.configRef = axes.configRef
 	}
 
 	return info
 }
 
-// parseScopeChain parses a scope axis expression like ThisBuild, Test, ThisBuild / Test, or (ThisBuild, Test).
-func (p *ProjectIndex) parseScopeChain(pf *ParsedFile, scope string, node *treesitter.Node) (string, string, ExprRef, bool) {
+func combineScopeAxes(left scopeAxes, right scopeAxes) scopeAxes {
+	out := left
+	if right.buildScope != "" {
+		out.buildScope = right.buildScope
+	}
+	if right.projectScope != "" {
+		out.projectScope = right.projectScope
+	}
+	if right.configScope != "" {
+		out.configScope = right.configScope
+		out.configRef = right.configRef
+	}
+
+	return out
+}
+
+// parseScopeChain parses a scope axis expression like ThisBuild, Test, core / Test,
+// LocalProject("core") / Test, or (core, Test).
+func (p *ProjectIndex) parseScopeChain(pf *ParsedFile, scope string, node *treesitter.Node) (scopeAxes, bool) {
 	node = unwrapExpr(node)
 	if node == nil {
-		return "", "", ExprRef{}, false
+		return scopeAxes{}, false
 	}
 	if node.Kind() == "tuple_expression" {
-		var buildSc, cfgSc string
-		var cfgRef ExprRef
+		var combined scopeAxes
 		args := collectCallArgs(node)
 		if len(args) == 0 {
-			return "", "", ExprRef{}, false
+			return scopeAxes{}, false
 		}
 		for _, arg := range args {
-			b, c, r, ok := p.parseScopeChain(pf, scope, arg)
+			a, ok := p.parseScopeChain(pf, scope, arg)
 			if !ok {
-				return "", "", ExprRef{}, false
+				return scopeAxes{}, false
 			}
-			if b != "" {
-				buildSc = b
-			}
-			if c != "" {
-				cfgSc = c
-				cfgRef = r
-			}
+			combined = combineScopeAxes(combined, a)
 		}
 
-		return buildSc, cfgSc, cfgRef, true
+		return combined, true
 	}
 	if node.Kind() == "infix_expression" {
 		if op := node.ChildByFieldName("operator"); op != nil && op.Utf8Text(pf.Source) == "/" {
-			b1, c1, r1, ok1 := p.parseScopeChain(pf, scope, node.ChildByFieldName("left"))
-			b2, c2, r2, ok2 := p.parseScopeChain(pf, scope, node.ChildByFieldName("right"))
+			a1, ok1 := p.parseScopeChain(pf, scope, node.ChildByFieldName("left"))
+			a2, ok2 := p.parseScopeChain(pf, scope, node.ChildByFieldName("right"))
 			if !ok1 || !ok2 {
-				return "", "", ExprRef{}, false
-			}
-			buildSc := b2
-			if buildSc == "" {
-				buildSc = b1
-			}
-			cfgSc, cfgRef := c2, r2
-			if cfgSc == "" {
-				cfgSc, cfgRef = c1, r1
+				return scopeAxes{}, false
 			}
 
-			return buildSc, cfgSc, cfgRef, true
+			return combineScopeAxes(a1, a2), true
+		}
+	}
+	if node.Kind() == "call_expression" {
+		fn := node.ChildByFieldName("function")
+		if hasPathSuffix(fn, pf.Source, "LocalProject") {
+			args := collectCallArgs(node.ChildByFieldName("arguments"))
+			if len(args) == 1 && p != nil && p.eval != nil {
+				if id, ok := p.eval.EvalString(pf, scope, args[0]); ok && id != "" {
+					if sp, found := p.Subproject(id); found {
+						return scopeAxes{projectScope: sp.ID}, true
+					}
+				}
+			}
+
+			return scopeAxes{}, false
 		}
 	}
 	if sc, ok := parseScopeName(node, pf.Source); ok {
-		return sc, "", ExprRef{}, true
+		return scopeAxes{buildScope: sc}, true
 	}
 	if parts, ok := extractFieldPath(node, pf.Source); ok && len(parts) > 0 {
 		last := parts[len(parts)-1]
 		switch last {
 		case "ThisProject", "Zero":
-			return "", "", ExprRef{}, true
+			return scopeAxes{}, true
 		case "Compile", "Test", "Runtime", "Provided", "Optional", "IntegrationTest":
-			return "", last, ExprRef{Node: node, File: pf, Scope: scope}, true
+			return scopeAxes{configScope: last, configRef: ExprRef{Node: node, File: pf, Scope: scope}}, true
 		}
 		if p != nil && p.eval != nil {
 			if b, ok := p.eval.resolveRef(pf, scope, node); ok && isCustomConfigExpr(b.ValueNode, b.File.Source) {
-				return "", last, ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}, true
+				return scopeAxes{configScope: last, configRef: ExprRef{Node: b.ValueNode, File: b.File, Scope: b.Scope}}, true
+			}
+		}
+		if p != nil {
+			if sp, found := p.Subproject(last); found {
+				return scopeAxes{projectScope: sp.ID}, true
 			}
 		}
 	}
 
-	return "", "", ExprRef{}, false
+	return scopeAxes{}, false
+}
+
+func (p *ProjectIndex) isDependencySinkLHS(pf *ParsedFile, scope string, node *treesitter.Node) bool {
+	return p.isDependencySinkLHSRec(pf, scope, node, 0)
+}
+
+func (p *ProjectIndex) isDependencySinkLHSRec(pf *ParsedFile, scope string, node *treesitter.Node, depth int) bool {
+	if node == nil || depth >= maxEvalDepth {
+		return false
+	}
+	node = unwrapExpr(node)
+	if node == nil {
+		return false
+	}
+	src := pf.Source
+	switch node.Kind() {
+	case "infix_expression":
+		if op := node.ChildByFieldName("operator"); op != nil {
+			switch op.Utf8Text(src) {
+			case "/":
+				return p.isDependencySinkLHSRec(pf, scope, node.ChildByFieldName("right"), depth+1)
+			case "in":
+				return p.isDependencySinkLHSRec(pf, scope, node.ChildByFieldName("left"), depth+1)
+			}
+		}
+	case "call_expression":
+		fn := node.ChildByFieldName("function")
+		if fn != nil && fn.Kind() == "field_expression" && isIdent(fn.ChildByFieldName("field"), src, "in") {
+			return p.isDependencySinkLHSRec(pf, scope, fn.ChildByFieldName("value"), depth+1)
+		}
+	}
+	info, ok := p.parseSettingKeyInfo(pf, scope, node)
+
+	return ok && (info.key == "libraryDependencies" || info.key == "dependencyOverrides")
 }
 
 func isCustomConfigExpr(node *treesitter.Node, src []byte) bool {
