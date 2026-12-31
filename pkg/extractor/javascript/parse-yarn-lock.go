@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-sbom-generator/internal/cachedregexp"
@@ -129,7 +132,11 @@ func groupYarnPackageLines(scanner *bufio.Scanner, lines []string) []YarnPackage
 // yarnWorkspacePath returns the workspace path from a resolution like "name@workspace:<path>", or "".
 // The entry key can't be used: it may only carry ranges such as workspace:*.
 func yarnWorkspacePath(resolution string) string {
-	_, path, _ := strings.Cut(resolution, yarnWorkspaceResolutionMarker)
+	name, path, _ := strings.Cut(resolution, yarnWorkspaceResolutionMarker)
+	if strings.LastIndex(name, "@") > 0 {
+		// More than a name, as in "name@file:<path>::parent=<workspace>@workspace:<path>": not a workspace
+		return ""
+	}
 
 	return path
 }
@@ -686,12 +693,17 @@ func (e YarnLockExtractor) Extract(f extractor.DepFile, context extractor.ScanCo
 		if yarnPackage.Name == "__metadata" {
 			continue
 		}
-		// Workspace packages have -use.local versions and workspace: resolutions
-		if strings.Contains(yarnPackage.Version, yarnLocalVersionMarker) || strings.Contains(yarnPackage.Resolution, yarnWorkspaceResolutionMarker) {
+		// Workspace packages have -use.local versions or workspace: resolutions
+		if strings.Contains(yarnPackage.Version, yarnLocalVersionMarker) || yarnPackage.WorkspacePath != "" {
 			workspaces = append(workspaces, yarnPackage)
 		} else {
 			allResolvedPackages = append(allResolvedPackages, yarnPackage)
 		}
+	}
+
+	if len(workspaces) == 0 {
+		// yarn v1 lockfiles don't record which workspace declares what: read it from the package.json files.
+		workspaces = yarnWorkspacesFromPackageJSONs(f)
 	}
 
 	dependencyWorkspaces := createDependencyWorkspaceMap(workspaces, allResolvedPackages)
@@ -703,6 +715,52 @@ func (e YarnLockExtractor) Extract(f extractor.DepFile, context extractor.ScanCo
 	}
 
 	return packages, nil
+}
+
+// yarnWorkspacesFromPackageJSONs returns the workspaces of the package.json next to the lockfile, root (".") included,
+// with the dependencies each declares, as yarn berry lockfiles record them. It returns nothing when that package.json
+// can't be read or declares no workspaces.
+func yarnWorkspacesFromPackageJSONs(f extractor.DepFile) []YarnPackage {
+	root, globs, ok := readYarnWorkspace(f, "package.json", ".")
+	if !ok || len(globs) == 0 {
+		return nil
+	}
+
+	workspaces := []YarnPackage{root}
+	for _, match := range globWorkspacePackageJsons(globs, filepath.Join(filepath.Dir(f.Path()), "package.json")) {
+		if workspace, _, ok := readYarnWorkspace(f, match, path.Dir(match)); ok {
+			workspaces = append(workspaces, workspace)
+		}
+	}
+
+	return workspaces
+}
+
+func readYarnWorkspace(f extractor.DepFile, packageJSONPath string, workspacePath string) (YarnPackage, workspaceGlobs, bool) {
+	file, err := f.Open(packageJSONPath)
+	if err != nil {
+		return YarnPackage{}, nil, false
+	}
+	defer file.Close()
+
+	var pkg yarnWorkspacePackageJSON
+	if err := json.NewDecoder(file).Decode(&pkg); err != nil {
+		return YarnPackage{}, nil, false
+	}
+
+	workspace := YarnPackage{WorkspacePath: workspacePath}
+	declared := make(map[YarnDependency]bool)
+	for _, section := range []map[string]string{pkg.Dependencies, pkg.DevDependencies, pkg.OptionalDependencies} {
+		for _, name := range slices.Sorted(maps.Keys(section)) {
+			dependency := YarnDependency{Name: name, Version: section[name]}
+			if !declared[dependency] {
+				declared[dependency] = true
+				workspace.Dependencies = append(workspace.Dependencies, dependency)
+			}
+		}
+	}
+
+	return workspace, pkg.Workspaces, true
 }
 
 // Map to track which workspaces declare each dependency

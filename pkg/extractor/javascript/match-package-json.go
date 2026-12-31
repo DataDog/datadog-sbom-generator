@@ -192,6 +192,15 @@ func (m PackageJSONMatcher) Match(sourceFile extractor.DepFile, packages []extra
 			m.matchWorkspaceFile(sourceFile, filepath.Join(workspacePath, "package.json"), packages, indices, context.Reporter)
 		}
 
+		if len(packageIndicesByLocation) > 0 {
+			// The lockfile tells which workspace declares what, and each declaring workspace has its own package.
+			// A package already matched to the root package.json is the root's own declaration: matching it against
+			// the workspaces' package.json would replace the root's location with a workspace's.
+			packagesWithoutKnownLocationIndices = slices.DeleteFunc(packagesWithoutKnownLocationIndices, func(i int) bool {
+				return packages[i].LocationRole == models.LocationRoleManifest
+			})
+		}
+
 		if len(packagesWithoutKnownLocationIndices) > 0 {
 			// If there are workspaces, then try to match the packages without a known location against the different <workspaces>/package.json
 			m.matchPackagesWithoutKnownLocation(sourceFile, matches, packages, packagesWithoutKnownLocationIndices, context)

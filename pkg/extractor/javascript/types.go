@@ -257,6 +257,12 @@ type YarnPackage struct {
 	BlockLocation models.FilePosition
 }
 
+// yarnWorkspacePackageJSON is what we read from the package.json of a workspace, or of the root.
+type yarnWorkspacePackageJSON struct {
+	WorkspacePackageJSON
+	packageJSONRaw
+}
+
 type YarnLockExtractor struct {
 	extractor.WithMatcher
 }
@@ -300,7 +306,7 @@ type PackageJSONMatcher struct {
 }
 
 type WorkspacePackageJSON struct {
-	Workspaces []string `json:"workspaces"`
+	Workspaces workspaceGlobs `json:"workspaces"`
 }
 
 /*
