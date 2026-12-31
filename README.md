@@ -50,6 +50,7 @@ This tool sources all dependencies by parsing package manager files. As new pack
 | Python         | Pdm, Pipenv, Poetry, Requirements, uv     |
 | Ruby           | Bundler                                   |
 | Rust           | Crates                                    |
+| Scala          | Sbt                                       |
 | Swift          | Swift Package Manager                     |
 
 ## Limitations
@@ -175,6 +176,17 @@ NPM, Yarn and PNPM have workspace support
 - Crates only declared in `[dev-dependencies]` or `[build-dependencies]` are reported as dev dependencies. A crate also declared in `[dependencies]` or in the dependencies of a target (e.g. `[target.'cfg(unix)'.dependencies]`) is not.
 - Workspace support is not currently available.
 - Renaming dependencies is not supported.
+
+### Scala
+
+#### Sbt
+
+- Enabled by default (like Maven `pom.xml`); statically parses `build.sbt`, root `*.sbt`, `project/*.scala`, `project/plugins.sbt` (and other `project/*.sbt`), and `project/build.properties` without executing `sbt` at scan time.
+- Emits Maven-ecosystem PURLs (`pkg:maven/...`) with Scala 2, Scala 3, and sbt 2 cross-version suffixes, and marks extracted dependencies as direct dependencies requiring transitive enrichment.
+- Build plugins (`addSbtPlugin`), compiler plugins (`addCompilerPlugin` / `compilerPlugin`), and meta-build dependencies in `project/*.sbt` are reported in the `build` group as dev dependencies (meta-meta builds under `project/project/` are not scanned).
+- `dependencyOverrides` are reported as version constraints (`datadog:version-constraint`), and `.exclude` / `.excludeAll` rules are reported as `datadog:exclusion` properties.
+- Dynamic plugin keys, arbitrary macro or function code, and unresolved expressions cannot be evaluated statically; they emit warnings and degrade gracefully without failing the scan.
+- Hybrid builds that use `sbt-pom-reader` / `PomBuild` are skipped by the sbt extractor so dependency extraction delegates to Maven `pom.xml`.
 
 ### Swift
 

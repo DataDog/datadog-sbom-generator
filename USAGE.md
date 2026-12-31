@@ -146,6 +146,7 @@ Displays a table with columns: Language, Package Manager, Lockfile Parsers
 | Java       | Gradle           | gradle.lockfile      |
 | Java       | Maven            | pom.xml              |
 | Javascript | NPM              | package-lock.json    |
+| Scala      | Sbt              | build.sbt            |
 ...
 ```
 
@@ -153,9 +154,10 @@ Displays a table with columns: Language, Package Manager, Lockfile Parsers
 
 - The `scan` command is the default, so `datadog-sbom-generator <path>` is equivalent to `datadog-sbom-generator scan <path>`
 - When using `--enable-parsers`, you can filter by:
-  - **Lockfile name**: `package-lock.json`, `pom.xml`, etc.
-  - **Package manager**: `npm`, `maven`, `gradle`, `poetry`, etc.
-  - **Language**: `javascript`, `java`, `python`, etc.
+  - **Lockfile name**: `package-lock.json`, `pom.xml`, `build.sbt`, etc.
+  - **Package manager**: `npm`, `maven`, `gradle`, `poetry`, `sbt`, etc.
+  - **Language**: `javascript`, `java`, `python`, `scala`, etc.
 - Use `parsers list` to see all available parser names
+- **Scala / sbt**: enabled by default (like Maven `pom.xml`), scanning `build.sbt`, root `*.sbt`, `project/*.scala`, `project/plugins.sbt`, and `project/build.properties` statically without running `sbt`. Extracted packages use the `Maven` PURL ecosystem (`pkg:maven/...`). Dynamic plugin keys, arbitrary macro/function code, and unresolved expressions emit warnings (visible with `--verbosity warn`) and degrade gracefully; builds using `sbt-pom-reader` / `PomBuild` delegate to Maven `pom.xml`.
 - Glob patterns in `--exclude` are relative to the scanned directory and use doublestar syntax: `*` matches within one path segment, `**` matches any number of segments (e.g. `**/maven_install.json` matches that file at any depth, including the root)
 - Multiple `--enable-parsers`, `--exclude`, `--exclude-ecosystem`, or `--exclude-package` values can be specified by repeating the flag or using comma separation
