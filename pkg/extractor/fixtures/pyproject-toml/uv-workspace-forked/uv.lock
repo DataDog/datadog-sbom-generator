@@ -1,0 +1,56 @@
+version = 1
+revision = 2
+requires-python = ">=3.10"
+resolution-markers = [
+    "python_full_version >= '3.12'",
+    "python_full_version < '3.12'",
+]
+
+[manifest]
+members = [
+    "app",
+    "ws-root",
+]
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "app" }
+dependencies = [
+    { name = "demo-dep", version = "2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "demo-dep", marker = "python_full_version >= '3.12'", specifier = ">=2" }]
+
+[[package]]
+name = "demo-dep"
+version = "1.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.12'",
+]
+
+[[package]]
+name = "demo-dep"
+version = "2.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.12'",
+]
+
+[[package]]
+name = "ws-root"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "app" },
+    { name = "demo-dep", version = "1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "demo-dep", version = "2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "app", editable = "app" },
+    { name = "demo-dep", specifier = ">=1" },
+]

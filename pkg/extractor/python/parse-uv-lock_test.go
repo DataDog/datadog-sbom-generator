@@ -3,6 +3,8 @@ package python_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -276,4 +278,138 @@ func TestParseUvLock_SinglePackage_BlockLocation(t *testing.T) {
 
 	// Verify path is absolute
 	assert.True(t, filepath.IsAbs(path), "path should be absolute")
+}
+
+func TestParseUvLock_Workspace(t *testing.T) {
+	t.Parallel()
+
+	// The root declares wandb, mlflow-skinny (optional) and pytest (dev). The train member declares
+	// them too, with numpy, and the infra/clusters member declares pydantic. Each declaration is
+	// located in its own pyproject.toml, and the members aren't reported as packages.
+	packages, err := python.ParseUvLock("../fixtures/pyproject-toml/uv-workspace/uv.lock")
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	root, err := filepath.Abs("../fixtures/pyproject-toml/uv-workspace")
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	type occurrence struct {
+		File     string
+		Role     string
+		IsDirect bool
+		IsDev    bool
+	}
+	occurrences := make([]string, 0, len(packages))
+	got := map[string][]occurrence{}
+	for _, pkg := range packages {
+		file, err := filepath.Rel(root, pkg.BlockLocation.Filename)
+		if err != nil {
+			t.Fatalf("Got unexpected error: %v", err)
+		}
+		occurrences = append(occurrences, pkg.Name)
+		got[pkg.Name] = append(got[pkg.Name], occurrence{
+			File:     filepath.ToSlash(file),
+			Role:     pkg.LocationRole,
+			IsDirect: pkg.IsDirect,
+			IsDev:    models.EcosystemPyPI.IsDevGroup(pkg.DepGroups),
+		})
+	}
+	for name := range got {
+		slices.SortFunc(got[name], func(a, b occurrence) int { return strings.Compare(a.File, b.File) })
+	}
+
+	manifest := models.LocationRoleManifest
+	assert.Equal(t, map[string][]occurrence{
+		"wandb": {
+			{File: "pyproject.toml", Role: manifest, IsDirect: true},
+			{File: "train/pyproject.toml", Role: manifest, IsDirect: true},
+		},
+		"mlflow-skinny": {
+			{File: "pyproject.toml", Role: manifest, IsDirect: true},
+			{File: "train/pyproject.toml", Role: manifest, IsDirect: true},
+		},
+		"pytest": {
+			{File: "pyproject.toml", Role: manifest, IsDirect: true, IsDev: true},
+			{File: "train/pyproject.toml", Role: manifest, IsDirect: true, IsDev: true},
+		},
+		"numpy":             {{File: "train/pyproject.toml", Role: manifest, IsDirect: true}},
+		"pydantic":          {{File: "infra/clusters/pyproject.toml", Role: manifest, IsDirect: true}},
+		"typing-extensions": {{File: "uv.lock", Role: models.LocationRoleLockfile}},
+	}, got, "packages: %v", occurrences)
+}
+
+func TestParseUvLock_WorkspaceForkedResolution(t *testing.T) {
+	t.Parallel()
+
+	// demo-dep resolves to 1.0 below Python 3.12 and to 2.0 otherwise. The root uses both, but the
+	// app member only depends on 2.0, so only 2.0 is located in app/pyproject.toml.
+	packages, err := python.ParseUvLock("../fixtures/pyproject-toml/uv-workspace-forked/uv.lock")
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	root, err := filepath.Abs("../fixtures/pyproject-toml/uv-workspace-forked")
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	got := map[string][]string{}
+	for _, pkg := range packages {
+		file, err := filepath.Rel(root, pkg.BlockLocation.Filename)
+		if err != nil {
+			t.Fatalf("Got unexpected error: %v", err)
+		}
+		key := pkg.Name + "@" + pkg.Version
+		got[key] = append(got[key], filepath.ToSlash(file))
+	}
+	for key := range got {
+		slices.Sort(got[key])
+	}
+
+	assert.Equal(t, map[string][]string{
+		"demo-dep@1.0": {"pyproject.toml"},
+		"demo-dep@2.0": {"app/pyproject.toml", "pyproject.toml"},
+	}, got)
+}
+
+func TestParseUvLock_WorkspaceMemberDevDependency(t *testing.T) {
+	t.Parallel()
+
+	// The tools member declares pytest and urllib3 as dev dependencies only, while the root
+	// needs urllib3 at runtime through requests. urllib3 stays in uv.lock as a runtime
+	// dependency besides its dev declaration, and pytest is only a dev dependency of tools.
+	packages, err := python.ParseUvLock("../fixtures/pyproject-toml/uv-workspace-member-dev/uv.lock")
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	root, err := filepath.Abs("../fixtures/pyproject-toml/uv-workspace-member-dev")
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	got := map[string][]string{}
+	for _, pkg := range packages {
+		file, err := filepath.Rel(root, pkg.BlockLocation.Filename)
+		if err != nil {
+			t.Fatalf("Got unexpected error: %v", err)
+		}
+		occurrence := filepath.ToSlash(file)
+		if models.EcosystemPyPI.IsDevGroup(pkg.DepGroups) {
+			occurrence += " (dev)"
+		}
+		got[pkg.Name] = append(got[pkg.Name], occurrence)
+	}
+	for name := range got {
+		slices.Sort(got[name])
+	}
+
+	assert.Equal(t, map[string][]string{
+		"requests": {"pyproject.toml"},
+		"urllib3":  {"tools/pyproject.toml (dev)", "uv.lock"},
+		"pytest":   {"tools/pyproject.toml (dev)"},
+	}, got)
 }
