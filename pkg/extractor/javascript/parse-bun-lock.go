@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -64,31 +64,52 @@ func structureBunPackageDetails(tuple []json.RawMessage) (string, string, string
 	return name, version, commit, nil
 }
 
-func collectBunTargetVersions(workspaces map[string]BunLockWorkspace, packageKey string, name string) []string {
-	seen := make(map[string]bool)
-	targetVersions := make([]string, 0)
+// collectBunDeclarations returns the dependencies each workspace declares, root included, indexed by the key of the
+// "packages" entry they resolve to.
+func collectBunDeclarations(lockfile BunLockfile) map[string][]bunDeclaration {
+	declarations := make(map[string][]bunDeclaration)
 
-	for workspacePath, workspace := range workspaces {
-		if packageKey != bunWorkspacePackageKey(workspacePath, name) {
-			continue
+	for _, workspacePath := range slices.Sorted(maps.Keys(lockfile.Workspaces)) {
+		workspace := lockfile.Workspaces[workspacePath]
+
+		names := make(map[string]bool)
+		for _, section := range []map[string]string{workspace.Dependencies, workspace.OptionalDependencies, workspace.DevDependencies} {
+			for name := range section {
+				names[name] = true
+			}
 		}
 
-		targetVersions = appendBunTargetVersion(targetVersions, seen, workspace.Dependencies[name])
-		targetVersions = appendBunTargetVersion(targetVersions, seen, workspace.OptionalDependencies[name])
-		targetVersions = appendBunTargetVersion(targetVersions, seen, workspace.DevDependencies[name])
+		for name := range names {
+			seen := make(map[string]bool)
+			targetVersions := make([]string, 0)
+			targetVersions = appendBunTargetVersion(targetVersions, seen, workspace.Dependencies[name])
+			targetVersions = appendBunTargetVersion(targetVersions, seen, workspace.OptionalDependencies[name])
+			targetVersions = appendBunTargetVersion(targetVersions, seen, workspace.DevDependencies[name])
+			slices.Sort(targetVersions)
+
+			packageKey := bunPackageKey(lockfile, workspacePath, name)
+			declarations[packageKey] = append(declarations[packageKey], bunDeclaration{
+				name:           name,
+				workspacePath:  workspacePath,
+				targetVersions: targetVersions,
+			})
+		}
 	}
 
-	slices.Sort(targetVersions)
-
-	return targetVersions
+	return declarations
 }
 
-func bunWorkspacePackageKey(workspacePath string, name string) string {
-	if workspacePath == "" || workspacePath == "." {
-		return name
+// bunPackageKey returns the key of the "packages" entry a workspace's dependency resolves to. Bun hoists packages under
+// "<dependency>", and only adds "<workspace name>/<dependency>" when a workspace needs another version.
+func bunPackageKey(lockfile BunLockfile, workspacePath string, name string) string {
+	if workspacePath != "" {
+		nestedKey := lockfile.Workspaces[workspacePath].Name + "/" + name
+		if _, ok := lockfile.Packages[nestedKey]; ok {
+			return nestedKey
+		}
 	}
 
-	return path.Join(workspacePath, name)
+	return name
 }
 
 func appendBunTargetVersion(targetVersions []string, seen map[string]bool, version string) []string {
@@ -120,6 +141,7 @@ func (e BunLockExtractor) Extract(f extractor.DepFile, context extractor.ScanCon
 	}
 
 	positions := fileposition.InBunLockPackages(sanitized)
+	declarations := collectBunDeclarations(parsed)
 
 	packages := make([]extractor.PackageDetails, 0, len(parsed.Packages))
 	for packageKey, tuple := range parsed.Packages {
@@ -134,16 +156,37 @@ func (e BunLockExtractor) Extract(f extractor.DepFile, context extractor.ScanCon
 		blockLocation := positions[packageKey]
 		blockLocation.Filename = f.Path()
 
-		packages = append(packages, extractor.PackageDetails{
+		basePackage := extractor.PackageDetails{
 			Name:           name,
 			Version:        version,
 			Commit:         commit,
-			TargetVersions: collectBunTargetVersions(parsed.Workspaces, packageKey, name),
+			TargetVersions: []string{},
 			Ecosystem:      models.EcosystemNPM,
 			PackageManager: bunPackageManager,
 			BlockLocation:  blockLocation,
 			LocationRole:   models.LocationRoleLockfile,
-		})
+		}
+
+		// Create one package per declaring workspace, so that each gets the location of its own package.json.
+		// They are merged before creating the SBOM.
+		isDeclared := false
+		for _, declaration := range declarations[packageKey] {
+			// An aliased dependency is declared under another name than the package it resolves to
+			if declaration.name != name {
+				continue
+			}
+			isDeclared = true
+
+			declaredPackage := basePackage
+			declaredPackage.TargetVersions = declaration.targetVersions
+			if declaration.workspacePath != "" {
+				declaredPackage.NameLocation = &models.FilePosition{Filename: declaration.workspacePath}
+			}
+			packages = append(packages, declaredPackage)
+		}
+		if !isDeclared {
+			packages = append(packages, basePackage)
+		}
 	}
 
 	return packages, nil

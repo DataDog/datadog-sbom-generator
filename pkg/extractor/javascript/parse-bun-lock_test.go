@@ -1,6 +1,7 @@
 package javascript_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -232,9 +233,10 @@ func TestParseBunLock_SkipsWorkspacePackages(t *testing.T) {
 			Ecosystem:      models.EcosystemNPM,
 			BlockLocation: models.FilePosition{
 				Line:     models.Position{Start: 21, End: 21},
-				Column:   models.Position{Start: 5, End: 72},
+				Column:   models.Position{Start: 5, End: 73},
 				Filename: path,
 			},
+			NameLocation: &models.FilePosition{Filename: "packages/a"},
 			LocationRole: models.LocationRoleLockfile,
 		},
 	})
@@ -406,6 +408,94 @@ func TestParseBunLock_DoesNotApplyDirectRangeToTransitiveVersion(t *testing.T) {
 			t.Errorf("expected direct debug@4.3.4 BlockLocation.Filename %q, got %q", packageJSONPath, direct.BlockLocation.Filename)
 		}
 	}
+}
+
+func TestParseBunLock_MatchesDeclaringWorkspaces(t *testing.T) {
+	t.Parallel()
+
+	// Bun names the entry of a version only needed by a workspace after the workspace's name, not its path.
+	dir := t.TempDir()
+	files := map[string]string{
+		"bun.lock": `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+      "devDependencies": {
+        "lodash": "3.10.1",
+        "semver": "^7.3.2",
+      },
+    },
+    "packages/app": {
+      "name": "@scope/my-app",
+      "dependencies": {
+        "lodash": "4.17.20",
+        "ms": "^2.1.3",
+        "semver": "^7.3.2",
+      },
+    },
+  },
+  "packages": {
+    "@scope/my-app": ["@scope/my-app@workspace:packages/app"],
+
+    "lodash": ["lodash@3.10.1", "", {}, "sha512-aaa"],
+
+    "ms": ["ms@2.1.3", "", {}, "sha512-bbb"],
+
+    "semver": ["semver@7.7.3", "", {}, "sha512-ccc"],
+
+    "@scope/my-app/lodash": ["lodash@4.17.20", "", {}, "sha512-ddd"],
+  }
+}`,
+		"package.json": `{
+  "name": "root",
+  "workspaces": ["packages/*"],
+  "devDependencies": {
+    "lodash": "3.10.1",
+    "semver": "^7.3.2"
+  }
+}`,
+		"packages/app/package.json": `{
+  "name": "@scope/my-app",
+  "dependencies": {
+    "lodash": "4.17.20",
+    "ms": "^2.1.3",
+    "semver": "^7.3.2"
+  }
+}`,
+	}
+	for name, content := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("could not create %s: %v", filepath.Dir(path), err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("could not write %s: %v", name, err)
+		}
+	}
+
+	packages, err := javascript.ParseBunLock(filepath.Join(dir, "bun.lock"))
+	if err != nil {
+		t.Fatalf("Got unexpected error: %v", err)
+	}
+
+	got := make([]string, 0, len(packages))
+	for _, pkg := range packages {
+		assert.True(t, pkg.IsDirect, pkg.Name)
+		file, err := filepath.Rel(dir, pkg.BlockLocation.Filename)
+		if err != nil {
+			t.Fatalf("Got unexpected error: %v", err)
+		}
+		got = append(got, fmt.Sprintf("%s@%s %v %s:%d", pkg.Name, pkg.Version, pkg.DepGroups, filepath.ToSlash(file), pkg.BlockLocation.Line.Start))
+	}
+
+	assert.ElementsMatch(t, []string{
+		"lodash@3.10.1 [dev] package.json:5",
+		"lodash@4.17.20 [prod] packages/app/package.json:4",
+		"ms@2.1.3 [prod] packages/app/package.json:5",
+		"semver@7.7.3 [dev] package.json:6",
+		"semver@7.7.3 [prod] packages/app/package.json:6",
+	}, got)
 }
 
 func TestParseBunLock_MalformedJSON(t *testing.T) {

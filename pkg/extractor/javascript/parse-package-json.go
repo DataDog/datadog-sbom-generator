@@ -19,6 +19,7 @@ var siblingLockfiles = []string{
 	"package-lock.json",
 	"yarn.lock",
 	"pnpm-lock.yaml",
+	"bun.lock",
 }
 
 func activeLockfiles(enabledParsers map[string]bool) []string {
