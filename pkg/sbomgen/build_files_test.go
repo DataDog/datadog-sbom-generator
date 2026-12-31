@@ -2,6 +2,8 @@ package sbomgen
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/CycloneDX/cyclonedx-go"
@@ -231,6 +233,7 @@ func TestFileTypeFromBasename(t *testing.T) {
 		{"pom.xml", FileTypePomXML},
 		{"build.gradle", FileTypeBuildGradle},
 		{"build.gradle.kts", FileTypeBuildGradleKts},
+		{"build.sbt", FileTypeBuildSbt},
 		{"composer.json", FileTypeComposerJSON},
 		{"Gemfile", FileTypeGemfile},
 		{"Package.swift", FileTypePackageSwift},
@@ -273,6 +276,107 @@ func TestGetBuildFileTrees_SubdirectoryPaths(t *testing.T) {
 	expected := BuildFile{FileType: FileTypeCargoToml, FilePath: "backend/Cargo.toml"}
 	if _, ok := result[expected]; !ok {
 		t.Errorf("expected key with subdirectory path, got: %v", result)
+	}
+}
+
+func TestGetBuildFileTrees_BuildSbt(t *testing.T) {
+	t.Parallel()
+
+	comp1 := componentWithOccurrences("org.typelevel:cats-core_2.13", "2.12.0",
+		makeLocation("build.sbt", "manifest"),
+	)
+	comp2 := componentWithOccurrences("io.circe:circe-core_3", "0.14.9",
+		makeLocation("services/api/build.sbt", "manifest"),
+	)
+	comp3 := componentWithOccurrences("org.slf4j:slf4j-api", "2.0.16",
+		makeLocation("pom.xml", "manifest"),
+	)
+	sbom := makeSBOM([]cyclonedx.Component{comp1, comp2, comp3})
+
+	result := GetBuildFileTrees(sbom, FileTypeBuildSbt)
+
+	if len(result) != 2 {
+		t.Fatalf("expected 2 build.sbt files after filter, got %d: %v", len(result), result)
+	}
+
+	for _, path := range []string{"build.sbt", "services/api/build.sbt"} {
+		expected := BuildFile{FileType: FileTypeBuildSbt, FilePath: path}
+		rel, ok := result[expected]
+		if !ok {
+			t.Errorf("expected key %+v not found in result: %v", expected, result)
+		}
+		if rel.Dependencies == nil {
+			t.Errorf("expected non-nil Dependencies slice for %+v", expected)
+		}
+	}
+}
+
+func TestGenerateSBOM_GetBuildFileTrees_BuildSbt(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(tempDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", full, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", full, err)
+		}
+	}
+
+	// Root build.sbt has autoScalaLibrary := false and dependencies declared in project/Dependencies.scala,
+	// so no package occurrence points directly at build.sbt.
+	writeFile("project/build.properties", "sbt.version=1.10.7\n")
+	writeFile("project/Dependencies.scala", `
+object Dependencies {
+  val coreDeps = Seq("org.typelevel" %% "cats-core" % "2.12.0")
+}
+`)
+	writeFile("project/build.sbt", `libraryDependencies += "com.meta" % "meta-only" % "1.0.0"`+"\n")
+	writeFile("build.sbt", `
+scalaVersion := "2.13.14"
+autoScalaLibrary := false
+libraryDependencies ++= Dependencies.coreDeps
+`)
+
+	// Empty build.sbt with no package occurrences at all.
+	writeFile("empty-app/build.sbt", "")
+
+	// Props-only root (no build.sbt) — must not emit build.properties as a build file artifact.
+	writeFile("props-only/project/build.properties", "sbt.version=1.10.7\n")
+	writeFile("props-only/deps.sbt", `scalaVersion := "2.13.14"`+"\n"+
+		`libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.16"`+"\n")
+
+	// PomBuild root — must be skipped entirely.
+	writeFile("pom-delegated/project/plugins.sbt", `addSbtPlugin("com.typesafe.sbt" % "sbt-pom-reader" % "2.4.0")`+"\n")
+	writeFile("pom-delegated/build.sbt", `scalaVersion := "2.13.14"`+"\n"+
+		`libraryDependencies += "com.pom" % "pom-only" % "1.0.0"`+"\n")
+
+	sbom, err := GenerateSBOM([]string{tempDir}, DefaultOptions())
+	if err != nil {
+		t.Fatalf("GenerateSBOM failed: %v", err)
+	}
+
+	result := GetBuildFileTrees(sbom, FileTypeBuildSbt)
+	if len(result) != 2 {
+		t.Fatalf("expected 2 build.sbt entries, got %d: %v", len(result), result)
+	}
+	for _, path := range []string{"build.sbt", "empty-app/build.sbt"} {
+		bf := BuildFile{FileType: FileTypeBuildSbt, FilePath: path}
+		if _, ok := result[bf]; !ok {
+			t.Errorf("expected %+v in result: %v", bf, result)
+		}
+	}
+
+	// Verify unfiltered trees do not include skipped build.properties, meta-build, or PomBuild files.
+	unfiltered := GetBuildFileTrees(sbom)
+	for bf := range unfiltered {
+		switch bf.FilePath {
+		case "project/build.properties", "props-only/project/build.properties", "project/build.sbt", "pom-delegated/build.sbt":
+			t.Errorf("unexpected skipped file in build file trees: %+v", bf)
+		}
 	}
 }
 

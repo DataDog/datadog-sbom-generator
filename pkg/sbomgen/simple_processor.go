@@ -96,6 +96,7 @@ func init() {
 	RegisterBuildFileProcessor(FileTypePyprojectToml, &SimpleProcessor{})
 	RegisterBuildFileProcessor(FileTypeBuildGradle, &SimpleProcessor{})
 	RegisterBuildFileProcessor(FileTypeBuildGradleKts, &SimpleProcessor{})
+	RegisterBuildFileProcessor(FileTypeBuildSbt, &SimpleProcessor{})
 	RegisterBuildFileProcessor(FileTypeBUILDBazel, &SimpleProcessor{})
 	RegisterBuildFileProcessor(FileTypeBUILD, &SimpleProcessor{})
 	RegisterBuildFileProcessor(FileTypeCsproj, &SimpleProcessor{})
