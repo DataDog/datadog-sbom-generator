@@ -1,0 +1,12 @@
+{
+  "name": "workspace-root-and-member-same-lib",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "workspace-1",
+    "workspace-2"
+  ],
+  "dependencies": {
+    "semver": "^7.3.2"
+  }
+}

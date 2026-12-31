@@ -1,0 +1,4 @@
+-c constraints.txt
+requests
+urllib3>=2.0  # loose, pinned by the constraints
+flask==3.0.0

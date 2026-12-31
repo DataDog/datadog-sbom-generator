@@ -1,0 +1,5 @@
+# Versions shared with the base image.
+requests==2.32.3
+urllib3==2.5.0
+flask==2.0.0
+idna==3.10

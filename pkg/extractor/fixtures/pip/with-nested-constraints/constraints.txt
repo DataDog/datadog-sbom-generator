@@ -1,0 +1,2 @@
+# Pins shared with the base image.
+-c base.txt

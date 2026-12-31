@@ -143,7 +143,12 @@ func (m PackageJSONMatcher) Match(sourceFile extractor.DepFile, packages []extra
 		}
 	}
 
-	// Match root package.json with root-level packages
+	// Match root package.json with root-level packages, keeping each package's groups from
+	// before the match to tell which ones the root package.json itself declares.
+	groupsBeforeRootMatch := make(map[int]int, len(packagesWithoutKnownLocationIndices))
+	for _, i := range packagesWithoutKnownLocationIndices {
+		groupsBeforeRootMatch[i] = len(packages[i].DepGroups)
+	}
 	if len(packagesWithoutKnownLocationIndices) > 0 {
 		err = m.matchFileWithIndices(sourceFile, packages, packagesWithoutKnownLocationIndices, content, context.Reporter)
 		if err != nil {
@@ -192,13 +197,30 @@ func (m PackageJSONMatcher) Match(sourceFile extractor.DepFile, packages []extra
 			m.matchWorkspaceFile(sourceFile, filepath.Join(workspacePath, "package.json"), packages, indices, context.Reporter)
 		}
 
-		if len(packagesWithoutKnownLocationIndices) > 0 {
+		// Lockfiles report the root's own dependencies without a location, so they are in
+		// packagesWithoutKnownLocationIndices too. Once the root package.json declares one as a
+		// production dependency, that is where it is declared: matching it against the workspaces
+		// would move its location to whichever member also declares it.
+		unmatchedIndices := slices.DeleteFunc(slices.Clone(packagesWithoutKnownLocationIndices), func(i int) bool {
+			return isProdDeclaredIn(packages[i], groupsBeforeRootMatch[i], sourceFile.Path())
+		})
+		if len(unmatchedIndices) > 0 {
 			// If there are workspaces, then try to match the packages without a known location against the different <workspaces>/package.json
-			m.matchPackagesWithoutKnownLocation(sourceFile, matches, packages, packagesWithoutKnownLocationIndices, context)
+			m.matchPackagesWithoutKnownLocation(sourceFile, matches, packages, unmatchedIndices, context)
 		}
 	}
 
 	return nil
+}
+
+// isProdDeclaredIn reports whether matching the package.json at path found pkg in its
+// "dependencies" section. groupsBefore is the number of groups pkg had before that match:
+// lockfiles can already set "prod". Dev and optional matches don't count, since a workspace's
+// production declaration still takes precedence over them.
+func isProdDeclaredIn(pkg extractor.PackageDetails, groupsBefore int, path string) bool {
+	return pkg.LocationRole == models.LocationRoleManifest &&
+		pkg.BlockLocation.Filename == path &&
+		slices.Contains(pkg.DepGroups[min(groupsBefore, len(pkg.DepGroups)):], "prod")
 }
 
 func (m PackageJSONMatcher) matchFile(file extractor.DepFile, packages []extractor.PackageDetails, content []byte, r reporter.Reporter) error {
