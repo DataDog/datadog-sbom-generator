@@ -56,7 +56,13 @@ object Versions {
   val a, b = "shared"
   val (d1, d2) = ("skip1", "skip2")
   var mutable = "ignored"
-  def computed = "ignored"
+  def computed = "2.12.0"
+  def commonDeps(): Seq[String] = Seq("a")
+  def withArg(x: String) = x
+  def withTypeParam[A] = "ignored"
+  def multiParam()() = "ignored"
+  def withUsing(using s: String) = s
+  def abstractDef: String
 ` + "  val `backtick-ver` = \"9.9.9\"\n" + `
 
   object Nested {
@@ -128,13 +134,20 @@ val localVer = "0.1.0"
 	require.True(t, ok)
 	assert.Equal(t, `"0.1.0"`, bindingText(b))
 
-	// Destructuring, var, and def are not indexed.
-	_, ok = st.ResolveQualified(sbt, "", []string{"Versions", "d1"})
-	assert.False(t, ok)
-	_, ok = st.ResolveQualified(sbt, "", []string{"Versions", "mutable"})
-	assert.False(t, ok)
-	_, ok = st.ResolveQualified(sbt, "", []string{"Versions", "computed"})
-	assert.False(t, ok)
+	// Zero-arg def bindings (parameterless and empty-paren) are indexed.
+	b, ok = st.ResolveQualified(sbt, "", []string{"Versions", "computed"})
+	require.True(t, ok)
+	assert.Equal(t, `"2.12.0"`, bindingText(b))
+
+	b, ok = st.ResolveQualified(sbt, "", []string{"Versions", "commonDeps"})
+	require.True(t, ok)
+	assert.Equal(t, `Seq("a")`, bindingText(b))
+
+	// Destructuring, var, parameterized/generic/multi-paren/abstract defs are not indexed.
+	for _, skipped := range []string{"d1", "mutable", "withArg", "withTypeParam", "multiParam", "withUsing", "abstractDef"} {
+		_, ok = st.ResolveQualified(sbt, "", []string{"Versions", skipped})
+		assert.False(t, ok, "expected %s not to be indexed", skipped)
+	}
 }
 
 func TestSymbolTable_ImportsAndPackages(t *testing.T) {

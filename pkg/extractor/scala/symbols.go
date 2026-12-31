@@ -6,7 +6,7 @@ import (
 	treesitter "github.com/tree-sitter/go-tree-sitter"
 )
 
-// Binding represents an indexed val / lazy val / final val binding.
+// Binding represents an indexed val / lazy val / final val / zero-arg def binding.
 type Binding struct {
 	Name      string
 	ValueNode *treesitter.Node
@@ -162,6 +162,8 @@ func (st *SymbolTable) indexStatements(pf *ParsedFile, fs *FileScope, block *tre
 			}
 		case "val_definition":
 			st.indexValDefinition(pf, fs, child, parent)
+		case "function_definition":
+			st.indexZeroArgDef(pf, fs, child, parent)
 		case "object_definition", "trait_definition", "package_object":
 			st.indexContainer(pf, fs, child, curPkg, parent)
 		}
@@ -197,6 +199,38 @@ func (st *SymbolTable) indexValDefinition(pf *ParsedFile, fs *FileScope, node *t
 	for _, name := range names {
 		dst[name] = &Binding{Name: name, ValueNode: valNode, File: pf, Scope: scope}
 	}
+}
+
+func (st *SymbolTable) indexZeroArgDef(pf *ParsedFile, fs *FileScope, node *treesitter.Node, parent *Container) {
+	nameNode, bodyNode := node.ChildByFieldName("name"), node.ChildByFieldName("body")
+	if nameNode == nil || nameNode.Kind() != "identifier" || bodyNode == nil {
+		return
+	}
+	paramLists := 0
+	for i := range node.NamedChildCount() {
+		c := node.NamedChild(i)
+		if c == nil {
+			continue
+		}
+		switch c.Kind() {
+		case "type_parameters":
+			return
+		case "parameters":
+			paramLists++
+			if paramLists > 1 || len(collectCallArgs(c)) > 0 {
+				return
+			}
+		}
+	}
+	name := stripBackticks(nameNode.Utf8Text(pf.Source))
+	if name == "" {
+		return
+	}
+	scope, dst := "", fs.Bindings
+	if parent != nil {
+		scope, dst = parent.FQN, parent.Bindings
+	}
+	dst[name] = &Binding{Name: name, ValueNode: bodyNode, File: pf, Scope: scope}
 }
 
 func (st *SymbolTable) indexContainer(pf *ParsedFile, fs *FileScope, node *treesitter.Node, pkg string, parent *Container) {
